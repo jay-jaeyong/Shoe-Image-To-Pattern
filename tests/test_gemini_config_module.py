@@ -12,8 +12,9 @@ class GeminiConfigModuleTest(unittest.TestCase):
         self.assertFalse(hasattr(gemini, "MODEL_NAME"))
 
     def test_chat_config_keeps_current_values(self):
+        """gemini-nano-banana-2.1은 2K·2:3(1696x2528)으로 받는다."""
         self.assertEqual(list(gemini.CHAT_CONFIG.response_modalities), ["IMAGE"])
-        self.assertEqual(gemini.CHAT_CONFIG.image_config.image_size, "4K")
+        self.assertEqual(gemini.CHAT_CONFIG.image_config.image_size, "2K")
         self.assertEqual(gemini.CHAT_CONFIG.image_config.aspect_ratio, "2:3")
         self.assertEqual(gemini.CHAT_CONFIG.temperature, 0)
         self.assertEqual(gemini.CHAT_CONFIG.thinking_config.thinking_level, "HIGH")

@@ -1,7 +1,7 @@
 """컬러 패턴 서비스 — 신발 사진에서 컬러 패턴 한 장을 만든다.
 
-두 스텝이 채팅 세션 하나를 공유한다. 정면·뒤꿈치·위 사진은 Step 2의
-parts에 직접 들어가지 않고 히스토리로만 닿는다.
+두 스텝은 모델이 달라 세션도 따로다. Step 1의 대화 기록은 Step 2에 닿지
+않는다. Step 2는 측면 두 장과 heel 사진, 명세서 원문만 직접 받는다.
 """
 
 from __future__ import annotations
@@ -17,10 +17,10 @@ from services.color_pattern import (
 from services.color_pattern.prompts import PART_SURVEY_PROMPT, PATTERN_UNFOLD_PROMPT
 from services.utils import images
 
-# Step 1의 TEXT+JSON과 Step 2의 IMAGE를 한 세션에서 모두 처리해야 한다.
-# chats.create(model=...)가 세션 생성 시점에 모델을 고정하므로 두 스텝은
-# 같은 모델을 쓸 수밖에 없다.
-MODEL = "gemini-3.1-flash-image"
+# chats.create(model=...)가 세션 생성 시점에 모델을 고정하므로 스텝마다
+# 세션을 따로 연다.
+SURVEY_MODEL = "gemini-4-hydrogen"
+UNFOLD_MODEL = "gemini-nano-banana-2.1"
 
 SERVICE = "color_pattern"
 
@@ -32,16 +32,17 @@ def run(shoe_dir: Path, guide_path: Path, out, archive=None) -> Path:
     images.load(guide_path)
 
     photos = photo_input.resolve(shoe_dir)
-    session = engine.new_session(MODEL)
+    survey_session = engine.new_session(SURVEY_MODEL)
 
-    survey_text = step_1_part_survey.run(session, photos)
+    survey_text = step_1_part_survey.run(survey_session, photos)
     out.save_step(
         service=SERVICE, step=1, name="part_survey",
         description="부품 관찰 - 신발 사진 → 부품 명세서",
         prompt=PART_SURVEY_PROMPT, response=survey_text, generated_images=[],
     )
 
-    generated = step_2_pattern_unfold.run(session, photos, guide_path, survey_text)
+    unfold_session = engine.new_session(UNFOLD_MODEL)
+    generated = step_2_pattern_unfold.run(unfold_session, photos, guide_path, survey_text)
     out.save_step(
         service=SERVICE, step=2, name="pattern_unfold",
         description="패턴 펼치기 - 명세서 → 컬러 패턴",
@@ -49,10 +50,12 @@ def run(shoe_dir: Path, guide_path: Path, out, archive=None) -> Path:
     )
 
     if archive is not None:
-        archive.extend(session.history)
+        archive.extend(survey_session.history)
+        archive.extend(unfold_session.history)
 
     image_path = out.service_dir(SERVICE) / "step_2_pattern_unfold_generated_01.png"
-    if not image_path.exists():
+    # 차단된 응답은 빈 목록으로 온다. 같은 레이블의 옛 PNG를 이번 결과로 돌려주지 않는다.
+    if not generated or not image_path.exists():
         raise RuntimeError(
             f"{SERVICE} step 2(pattern_unfold)가 이미지를 만들지 못했습니다: {image_path}\n"
             f"Gemini가 안전 필터나 일시 오류로 이미지 없이 응답했을 수 있습니다."

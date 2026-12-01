@@ -2,6 +2,7 @@
 .env
 # 로컬에 보관하는 API 키 파일 (절대 커밋 금지)
 config/APIkey
+config/OpenAIkey
 
 # Python
 __pycache__/

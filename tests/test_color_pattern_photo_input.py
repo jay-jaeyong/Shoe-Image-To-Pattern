@@ -70,17 +70,19 @@ class BuildPartsTest(unittest.TestCase):
         self.assertEqual(parts[-1], "PROMPT")
         self.assertEqual(len(parts), 5)
 
-    def test_unfold_parts_are_exactly_the_eight_parts_in_order(self):
+    def test_unfold_parts_are_side_and_heel_photos_then_guide_survey_prompt(self):
+        Image.new("RGB", (4, 4)).save(self.shoe / "heel.png")
         parts = photo_input.build_unfold_parts(
             photo_input.resolve(self.shoe), self.guide, "명세서 본문", "PROMPT"
         )
-        self.assertEqual(len(parts), 8)
+        self.assertEqual(len(parts), 10)
         self.assertEqual(parts[0], "[바깥쪽 측면(lateral)]")
         self.assertEqual(parts[2], "[안쪽 측면(medial)]")
-        self.assertEqual(parts[4], photo_input.GUIDE_LABEL)
-        self.assertEqual(parts[6], "[Previous Step 1 Output]\n명세서 본문")
-        self.assertEqual(parts[7], "PROMPT")
-        self.assertEqual(sum(1 for p in parts if hasattr(p, "mode")), 3)
+        self.assertEqual(parts[4], "[뒤쪽에서 본 모습(heel)]")
+        self.assertEqual(parts[6], photo_input.GUIDE_LABEL)
+        self.assertEqual(parts[8], "[Previous Step 1 Output]\n명세서 본문")
+        self.assertEqual(parts[9], "PROMPT")
+        self.assertEqual(sum(1 for p in parts if hasattr(p, "mode")), 4)
 
     def test_guide_label_value_is_unchanged(self):
         """라벨이 없으면 모델이 이 틀을 신발 사진 중 하나로 읽는다."""
@@ -89,14 +91,30 @@ class BuildPartsTest(unittest.TestCase):
             "[가이드라인] 2D 펼침 틀 — 신발 사진이 아니야",
         )
 
-    def test_unfold_uses_only_the_two_side_views(self):
-        """reference_views가 ['lateral', 'medial']인 현 동작을 유지한다."""
-        Image.new("RGB", (4, 4)).save(self.shoe / "top.png")
+    def test_unfold_uses_only_the_side_and_heel_views(self):
+        """Step 2는 lateral, medial, heel만 직접 받는다. 앞·위 사진은 넣지 않는다."""
+        for name in ("top.png", "front.png", "heel.png"):
+            Image.new("RGB", (4, 4)).save(self.shoe / name)
         parts = photo_input.build_unfold_parts(
             photo_input.resolve(self.shoe), self.guide, "s", "PROMPT"
         )
-        self.assertNotIn("[위에서 본 모습(top)]", [p for p in parts if isinstance(p, str)])
+        labels = [p for p in parts if isinstance(p, str) and p.startswith("[") and "(" in p]
+        self.assertEqual(labels, [
+            "[바깥쪽 측면(lateral)]", "[안쪽 측면(medial)]", "[뒤쪽에서 본 모습(heel)]",
+        ])
 
+    def test_direct_parts_are_the_unfold_parts_without_the_survey(self):
+        """바로 생성과 두 단계 방식의 차이는 명세서 파트 하나뿐이다."""
+        for name in ("top.png", "heel.png"):
+            Image.new("RGB", (4, 4)).save(self.shoe / name)
+        photos = photo_input.resolve(self.shoe)
+        direct = photo_input.build_direct_parts(photos, self.guide, "PROMPT")
+        unfold = photo_input.build_unfold_parts(photos, self.guide, "s", "PROMPT")
+        self.assertEqual(len(direct), 9)
+        self.assertEqual([p for p in direct if isinstance(p, str)],
+                         [p for p in unfold if isinstance(p, str) and not p.startswith("[Previous")])
+        self.assertEqual([p.tobytes() for p in direct if hasattr(p, "mode")],
+                         [p.tobytes() for p in unfold if hasattr(p, "mode")])
 
 if __name__ == "__main__":
     unittest.main()

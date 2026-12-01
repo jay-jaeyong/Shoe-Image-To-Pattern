@@ -77,5 +77,14 @@ class SketchPatternTest(unittest.TestCase):
                 service.run(self.color, out)
 
 
+    def test_png_left_by_an_earlier_run_is_not_returned_when_this_reply_has_no_image(self):
+        out = engine.RunOutput(self.tmp / "outputs", "run_stale")
+        stale = out.service_dir(service.SERVICE) / "step_1_line_art_generated_01.png"
+        Image.new("RGB", (4, 4)).save(stale)
+        client = RecordingClient([engine.StepResponse(text="", images=[])])
+        with patch.object(service.engine, "new_session", lambda model: client):
+            with self.assertRaises(RuntimeError):
+                service.run(self.color, out)
+
 if __name__ == "__main__":
     unittest.main()

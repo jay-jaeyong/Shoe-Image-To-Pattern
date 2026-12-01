@@ -1,6 +1,7 @@
 """서비스 하나를 실행한다.
 
     python scripts/run_service.py color_pattern  --input inputs/photos/adidas_ORKETRO
+    python scripts/run_service.py color_pattern_direct --input inputs/photos/adidas_ORKETRO --provider openai
     python scripts/run_service.py sketch_pattern --input inputs/color_patterns/a_color.png
 """
 
@@ -13,9 +14,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts._common import (  # noqa: E402
-    DEFAULT_GUIDE, SERVICES, derive_label, run_labels, setup_logging, timestamp_label,
+    DEFAULT_GUIDE, SERVICES, derive_label, describe_error, run_labels, setup_logging,
+    timestamp_label,
 )
 from services import engine  # noqa: E402
+from services.color_pattern_direct.service import PROVIDERS  # noqa: E402
 from services.utils import images  # noqa: E402
 
 
@@ -49,20 +52,32 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="서비스 하나를 실행합니다.")
     parser.add_argument("service", choices=sorted(SERVICES))
     parser.add_argument("--input", required=True,
-                        help="color_pattern이면 inputs/photos/<신발>/, "
+                        help="color_pattern(_direct)이면 inputs/photos/<신발>/, "
                              "sketch_pattern이면 컬러 패턴 파일 또는 폴더")
     parser.add_argument("--out", default="outputs")
     parser.add_argument("--label", default=None)
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--guide", default=str(DEFAULT_GUIDE))
+    parser.add_argument("--provider", choices=PROVIDERS, default=None,
+                        help="color_pattern_direct의 이미지 모델 공급자 (기본 google)")
     parser.add_argument("--verbose", "-v", action="store_true")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.provider is not None and args.service != "color_pattern_direct":
+        parser.error("--provider는 color_pattern_direct에만 쓸 수 있습니다.")
     setup_logging(args.verbose)
+    try:
+        return _run(args)
+    except Exception as exc:  # noqa: BLE001 - 원문 메시지·트레이스백은 키를 담을 수 있다
+        print(f"[run_service] 실패: {describe_error(exc)}", file=sys.stderr)
+        return 1
 
+
+def _run(args) -> int:
     module = SERVICES[args.service]
     source = Path(args.input)
     base = args.label or derive_label(source) or timestamp_label()
@@ -87,6 +102,9 @@ def main(argv: list[str] | None = None) -> int:
             archive = engine.HistoryArchive()
             if args.service == "color_pattern":
                 module.run(file_path, Path(args.guide), out, archive)
+            elif args.service == "color_pattern_direct":
+                module.run(file_path, Path(args.guide), out, provider=args.provider or "google",
+                           archive=archive)
             else:
                 module.run(file_path, out, archive)
             out.save_final(text="", generated_images=[], chat_history=archive.all())

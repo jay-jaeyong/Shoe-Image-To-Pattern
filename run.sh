@@ -79,7 +79,7 @@ if [ "$has_input" -eq 0 ]; then
     exit 1
 fi
 
-if [ ! -f "inputs/guides/가이드라인_회전5도_여백표시.png" ]; then
+if [ ! -f "inputs/guides/guideline_2x3.png" ]; then
     echo "[run.sh] inputs/guides/ 아래에서 기본 가이드라인을 찾지 못했습니다."
     echo "         --guide로 다른 경로를 지정하거나 파일을 그 자리에 넣어주세요."
     exit 1

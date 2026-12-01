@@ -34,9 +34,9 @@ class ServiceWiringTest(unittest.TestCase):
         created = []
 
         def fake_new_session(model):
-            # color_pattern 세션은 Step 1(텍스트) + Step 2(이미지) 두 번 부른다.
-            # sketch_pattern 세션은 Step 1(이미지) 한 번만 부른다. 세션마다
-            # 실제로 소비하는 응답 개수가 다르므로 별도로 준비한다.
+            # color_pattern은 Step 1(텍스트) 세션과 Step 2(이미지) 세션을 따로 연다.
+            # sketch_pattern 세션은 Step 1(이미지) 한 번만 부른다. 첫 세션만
+            # 명세서 응답을 받고 나머지는 이미지 응답을 받는다.
             if not created:
                 client = RecordingClient([
                     engine.StepResponse(text=VALID_SURVEY, images=[]),
@@ -55,8 +55,8 @@ class ServiceWiringTest(unittest.TestCase):
             color_path = color_pattern.run(self.shoe, self.guide, out, archive)
             sketch_pattern.run(color_path, out, archive)
 
-        self.assertEqual(len(created), 2)
-        self.assertIsNot(created[0], created[1])
+        self.assertEqual(len(created), 3)
+        self.assertEqual(len({id(c) for c in created}), 3)
 
     def test_sketch_pattern_never_sees_the_survey_text(self):
         created = []
@@ -79,7 +79,7 @@ class ServiceWiringTest(unittest.TestCase):
             color_path = color_pattern.run(self.shoe, self.guide, out)
             sketch_pattern.run(color_path, out)
 
-        sketch_texts = [p for p in created[1].calls[0]["parts"] if p["kind"] == "text"]
+        sketch_texts = [p for p in created[-1].calls[0]["parts"] if p["kind"] == "text"]
         survey_len = len(f"[Previous Step 1 Output]\n{VALID_SURVEY}")
         self.assertFalse(any(t["len"] == survey_len for t in sketch_texts))
 
@@ -107,6 +107,7 @@ class ServiceWiringTest(unittest.TestCase):
             color_path = color_pattern.run(self.shoe, self.guide, out, archive)
             sketch_pattern.run(color_path, out, archive)
 
+        # Step 1 세션 1턴 + Step 2 세션 1턴 + sketch 세션 1턴
         self.assertEqual(len(archive.all()), 3)
 
 

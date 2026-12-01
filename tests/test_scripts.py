@@ -41,6 +41,56 @@ class RunServiceTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             run_service.main(["nope", "--input", str(self.color)])
 
+    def test_color_pattern_direct_takes_the_provider_option(self):
+        calls = []
+        fake = type("M", (), {"run": staticmethod(
+            lambda shoe_dir, guide, out, provider="google", archive=None:
+                calls.append((shoe_dir, provider)))})
+        with patch.object(run_service, "SERVICES", {"color_pattern_direct": fake}):
+            run_service.main([
+                "color_pattern_direct", "--input", str(self.tmp),
+                "--out", str(self.tmp / "outputs"), "--provider", "openai",
+            ])
+            run_service.main([
+                "color_pattern_direct", "--input", str(self.tmp),
+                "--out", str(self.tmp / "outputs"),
+            ])
+        self.assertEqual(calls, [(self.tmp, "openai"), (self.tmp, "google")])
+
+    def test_color_pattern_direct_is_a_registered_service(self):
+        self.assertIn("color_pattern_direct", _common.SERVICES)
+
+    def test_provider_is_rejected_for_other_services(self):
+        with patch.object(run_service, "SERVICES", {"color_pattern": object(), "sketch_pattern": object()}):
+            for name in ("color_pattern", "sketch_pattern"):
+                with self.assertRaises(SystemExit):
+                    run_service.main([name, "--input", str(self.color), "--provider", "openai"])
+
+    def test_unknown_provider_exits_nonzero(self):
+        with self.assertRaises(SystemExit):
+            run_service.main(["color_pattern_direct", "--input", str(self.tmp),
+                              "--provider", "nope"])
+
+    def test_a_failure_prints_only_type_status_and_request_id(self):
+        import contextlib
+        import io
+
+        def boom(*args, **kwargs):
+            exc = RuntimeError("Incorrect API key provided: sk-secret")
+            exc.status_code, exc.request_id = 401, "req_9"
+            raise exc
+
+        fake = type("M", (), {"run": staticmethod(boom)})
+        buf = io.StringIO()
+        with patch.object(run_service, "SERVICES", {"color_pattern_direct": fake}), \
+             contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            code = run_service.main(["color_pattern_direct", "--input", str(self.tmp),
+                                     "--out", str(self.tmp / "outputs")])
+        self.assertNotEqual(code, 0)
+        for part in ("RuntimeError", "401", "req_9"):
+            self.assertIn(part, buf.getvalue())
+        self.assertNotIn("sk-secret", buf.getvalue())
+
     def test_sketch_pattern_runs_once_per_repeat(self):
         calls = []
         with patch.object(run_service, "SERVICES", {

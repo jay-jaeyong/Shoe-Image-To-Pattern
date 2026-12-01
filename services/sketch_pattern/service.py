@@ -13,7 +13,7 @@ from services import engine
 from services.sketch_pattern import step_1_line_art
 from services.sketch_pattern.prompts import LINE_ART_PROMPT
 
-MODEL = "gemini-3.1-flash-image"
+MODEL = "gemini-nano-banana-2.1"
 
 SERVICE = "sketch_pattern"
 
@@ -30,7 +30,8 @@ def run(color_pattern_path: Path, out, archive=None) -> Path:
     if archive is not None:
         archive.extend(session.history)
     image_path = out.service_dir(SERVICE) / "step_1_line_art_generated_01.png"
-    if not image_path.exists():
+    # 차단된 응답은 빈 목록으로 온다. 같은 레이블의 옛 PNG를 이번 결과로 돌려주지 않는다.
+    if not generated or not image_path.exists():
         raise RuntimeError(
             f"{SERVICE} step 1(line_art)이 이미지를 만들지 못했습니다: {image_path}\n"
             f"Gemini가 안전 필터나 일시 오류로 이미지 없이 응답했을 수 있습니다."
