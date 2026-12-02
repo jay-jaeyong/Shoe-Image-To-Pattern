@@ -173,5 +173,84 @@ class AggregateTest(unittest.TestCase):
         self.assertIn(first.name, str(ctx.exception))
         self.assertIn(second.name, str(ctx.exception))
 
+
+HEEL_TOE = ("control", "heel_strict", "toe_stop")
+NEW_HEEL = ("로고·무늬가 절반씩 나뉨", "양쪽에 온전히 중복", "틈이 닫히거나 이어짐", "뒤축 모양이 틀을 벗어남")
+TOE = ("V자 틈에서 멈춤", "vamp까지 이어짐", "lace cage까지 이어짐")
+
+
+class HeelToeJudgingTest(unittest.TestCase):
+    """2026-12-01 후속 실험: 대조군·heel_strict·toe_stop, 새 뒤축 선택지와 앞코 절개 항목."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.results = self.tmp / "results"
+        for condition in HEEL_TOE:
+            for n in range(1, 5):
+                path = self.results / condition / "shoe_a" / f"run_{n}.png"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                Image.new("RGB", (40, 60)).save(path)
+        self.features = {"shoe_a": ["앞코 로고"]}
+        self.layout = make_judging.LAYOUTS["heel_toe"]
+
+    def test_layout_matches_the_follow_up_plan(self):
+        self.assertEqual(self.layout.conditions, HEEL_TOE)
+        self.assertEqual(self.layout.heel_choices, NEW_HEEL)
+        self.assertEqual(self.layout.toe_choices, TOE)
+        old = make_judging.LAYOUTS["direct"]
+        self.assertEqual(old.heel_choices, ("반쪽 두 개", "통째 중복", "틈 닫힘"))
+        self.assertEqual(old.toe_choices, ())
+
+    def test_page_has_new_heel_and_toe_items_and_hides_conditions(self):
+        (html_path,), key_path = make_judging.build(
+            self.features, self.results, self.tmp / "judging", seed=3, layout=self.layout)
+        html = html_path.read_text(encoding="utf-8")
+        for name in HEEL_TOE:
+            self.assertNotIn(name, html)
+        for choice in NEW_HEEL + TOE + ("앞코 절개", "패턴 정확도", "평가 이유"):
+            self.assertIn(choice, html)
+        # 특징 1 × 4 + 뒤축 4 + 앞코 절개 3 + 패턴 정확도 3
+        self.assertEqual(html.count('type="radio"'), 12 * (4 + 4 + 3 + 3))
+        self.assertIn("toe_cut", html)
+        self.assertIn('id="zoom"', html)
+        key = json.loads(key_path.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(v["condition"] for v in key.values()), sorted(HEEL_TOE * 4))
+
+    def test_old_pages_have_no_toe_item(self):
+        results = self.tmp / "old"
+        path = results / "upgraded" / "shoe_a" / "run_1.png"
+        path.parent.mkdir(parents=True)
+        Image.new("RGB", (4, 6)).save(path)
+        (html_path,), _ = make_judging.build(self.features, results, self.tmp / "old_judging", seed=1)
+        html = html_path.read_text(encoding="utf-8")
+        self.assertNotIn("앞코 절개", html)
+        self.assertNotIn(NEW_HEEL[0], html)
+
+    def test_aggregate_counts_new_heel_and_toe_choices(self):
+        key = {"a1": {"condition": "control", "shoe": "shoe_a", "run": 1},
+               "b1": {"condition": "toe_stop", "shoe": "shoe_a", "run": 1}}
+        doc = {"shoe": "shoe_a", "judgments": {
+            "a1": {"features": {"앞코 로고": "제자리"}, "heel": "양쪽에 온전히 중복",
+                   "toe_cut": "vamp까지 이어짐", "pattern_accuracy": "보통", "reason": "앞코가 갈림"},
+        }}
+        counts = aggregate.count([doc], key, self.features, layout=self.layout)
+        self.assertEqual(counts[("shoe_a", "control")],
+                         {"제자리": 1, "양쪽에 온전히 중복": 1, "vamp까지 이어짐": 1, "보통": 1, "판정": 1})
+        self.assertEqual(counts[("shoe_a", "toe_stop")],
+                         {"미판정": 1, "뒤축 미판정": 1, "앞코 미판정": 1, "정확도 미판정": 1})
+        table = aggregate.to_markdown(counts, key, self.features, layout=self.layout)
+        header = table.splitlines()[0]
+        for column in NEW_HEEL + TOE + ("앞코 미판정",):
+            self.assertIn(column, header)
+        self.assertNotIn("반쪽 두 개", header)
+        # 신발 | 조건 | 기대 | 있음 | 판정 | 특징 4 | 미판정 | 뒤축 4 | 뒤축 미판정 | 앞코 3 | 앞코 미판정 | 정확도 3 | 정확도 미판정
+        self.assertIn("| shoe_a | control | 4 | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |", table)
+        self.assertIn("| shoe_a | heel_strict | 4 | 0 | 0 |", table)
+        reasons = aggregate.reasons_markdown([doc], key, layout=self.layout)
+        self.assertIn("### control", reasons)
+        self.assertIn("앞코가 갈림", reasons)
+
 if __name__ == "__main__":
     unittest.main()

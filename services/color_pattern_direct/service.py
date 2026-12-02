@@ -24,22 +24,26 @@ SERVICE = "color_pattern_direct"
 ORDINALS = ("첫", "두", "세", "네", "다섯", "여섯")
 
 
-def openai_prompt(view_labels: list[str]) -> str:
+def openai_prompt(view_labels: list[str], prompt: str = DIRECT_UNFOLD_PROMPT) -> str:
     """OpenAI는 이미지 사이에 라벨을 끼울 수 없으므로 순서를 프롬프트 앞머리에 적는다."""
     order = [f"{ORDINALS[i]} 번째 이미지는 {label}" for i, label in enumerate(view_labels)]
     order.append(f"마지막 이미지는 {photo_input.GUIDE_LABEL}.")
-    return ", ".join(order) + "\n" + DIRECT_UNFOLD_PROMPT
+    return ", ".join(order) + "\n" + prompt
 
 
-def prompt_for(provider: str, photos) -> str:
+def prompt_for(provider: str, photos, prompt: str = DIRECT_UNFOLD_PROMPT) -> str:
     """공급자에게 실제로 보내는 프롬프트. OpenAI는 이미지 순서 앞머리가 붙는다."""
     if provider == "openai":
-        return openai_prompt([label for label, _ in photo_input.unfold_photos(photos)])
-    return DIRECT_UNFOLD_PROMPT
+        return openai_prompt([label for label, _ in photo_input.unfold_photos(photos)], prompt)
+    return prompt
 
 
-def generate(photos, guide_path: Path, provider: str = "google", archive=None) -> engine.StepResponse:
-    """한 번 호출해 응답을 그대로 돌려준다. 이미지가 없어도 예외를 내지 않는다."""
+def generate(photos, guide_path: Path, provider: str = "google", archive=None,
+             prompt: str = DIRECT_UNFOLD_PROMPT) -> engine.StepResponse:
+    """한 번 호출해 응답을 그대로 돌려준다. 이미지가 없어도 예외를 내지 않는다.
+
+    prompt는 실험용 변형을 보낼 때만 바꾼다. 서비스 실행(run)은 늘 기본 프롬프트다.
+    """
     if provider not in PROVIDERS:
         raise ValueError(f"알 수 없는 공급자입니다: {provider} (가능: {', '.join(PROVIDERS)})")
     if not photo_input.unfold_photos(photos):
@@ -47,8 +51,8 @@ def generate(photos, guide_path: Path, provider: str = "google", archive=None) -
             f"바로 생성에 쓸 사진(lateral, medial, heel)이 하나도 없습니다: "
             f"{', '.join(str(path) for _, path in photos)}"
         )
-    prompt = prompt_for(provider, photos)
-    parts = photo_input.build_direct_parts(photos, guide_path, DIRECT_UNFOLD_PROMPT)
+    sent = prompt_for(provider, photos, prompt)
+    parts = photo_input.build_direct_parts(photos, guide_path, prompt)
     if provider == "google":
         session = engine.new_session(MODEL)
         response = session.send(parts)
@@ -56,7 +60,7 @@ def generate(photos, guide_path: Path, provider: str = "google", archive=None) -
             archive.extend(session.history)
         return response
     pictures = [p for p in parts if isinstance(p, Image.Image)]
-    return openai_images.edit(pictures, prompt)
+    return openai_images.edit(pictures, sent)
 
 
 def run(shoe_dir: Path, guide_path: Path, out, provider: str = "google", archive=None) -> Path:

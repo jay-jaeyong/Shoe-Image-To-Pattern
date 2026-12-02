@@ -76,6 +76,20 @@ class NewSessionTest(unittest.TestCase):
             "thoughts_tokens": 33, "total_tokens": 66,
         })
 
+    def test_send_reports_why_generation_stopped(self):
+        """빈 이미지 응답의 원인을 실험 기록에 남긴다 (R58)."""
+        from google.genai import types
+        response = types.GenerateContentResponse(candidates=[types.Candidate(
+            content=types.Content(role="model", parts=[types.Part(text="이미지를 만들 수 없어")]),
+            finish_reason=types.FinishReason.IMAGE_SAFETY)])
+        with patch.object(engine, "genai") as mock_genai, \
+             patch.object(engine, "get_api_key", return_value="test-key"):
+            chat = mock_genai.Client.return_value.chats.create.return_value
+            chat.send_message.return_value = response
+            result = engine.new_session("m").send(["hi"])
+        self.assertEqual(result.finish_reason, "IMAGE_SAFETY")
+        self.assertEqual(result.text, "이미지를 만들 수 없어")
+
     def test_blocked_response_is_an_empty_result_not_a_retry(self):
         """후보가 없는(차단된) 응답은 빈 결과다. 예외로 바꿔 재시도하면 유료 호출이 늘어난다."""
         from google.genai import types

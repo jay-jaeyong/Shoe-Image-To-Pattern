@@ -22,5 +22,41 @@ class OriginalPatternLabelTest(unittest.TestCase):
         self.assertEqual(ORIGINAL_PATTERN_LABEL, "원본 컬러 패턴")
 
 
+
+def _all_prompts() -> dict[str, str]:
+    """운영 프롬프트와 실험용 변형 전부. 새 *_PROMPT 상수도 자동으로 포함된다."""
+    from scripts.experiments.direct_color_pattern import prompt_variants
+    from services.color_pattern import prompts as color_prompts
+    from services.color_pattern_direct import prompts as direct_prompts
+    from services.sketch_pattern import prompts as sketch_prompts
+
+    found = {}
+    for module in (color_prompts, direct_prompts, sketch_prompts, prompt_variants):
+        for name, value in vars(module).items():
+            if name.isupper() and isinstance(value, str) and (name.endswith("_PROMPT") or name.endswith("_LABEL")):
+                found[f"{module.__name__}.{name}"] = value
+    return found
+
+
+# 특정 브랜드·모델에만 해당하는 낱말. "같은 브랜드의 다른 인기 모델"처럼 특정 신발을
+# 가리키지 않는 일반 표현은 여기에 걸리지 않는다.
+FORBIDDEN = (
+    "삼선", "스우시", "swoosh", "three stripes",
+    "아디다스", "adidas", "나이키", "nike", "아식스", "asics", "뉴발란스", "new balance",
+    "리복", "reebok", "퓨마", "puma", "컨버스", "converse", "반스", "vans", "조던", "jordan",
+    "에어맥스", "air max", "에어유닛", "카야노", "kayano", "소노마", "sonoma", "샥스", "shox",
+    "보메로", "vomero", "라이트블레이즈", "liteblaze", "아디스타", "adistar", "gel-",
+)
+
+
+class NoBrandSpecificWordsTest(unittest.TestCase):
+    def test_no_prompt_names_a_brand_model_or_brand_specific_part(self):
+        prompts = _all_prompts()
+        self.assertGreaterEqual(len(prompts), 6)
+        for name, text in prompts.items():
+            lowered = text.lower()
+            for word in FORBIDDEN:
+                self.assertFalse(word in lowered, f"{name}에 '{word}'가 있습니다")
+
 if __name__ == "__main__":
     unittest.main()

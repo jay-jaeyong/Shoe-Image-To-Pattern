@@ -37,6 +37,7 @@ class StepResponse:
     text: str = ""
     images: list[PILImage.Image] = field(default_factory=list)
     usage: dict = field(default_factory=dict)
+    finish_reason: str | None = None   # 생성이 멈춘 이유 (예: STOP, IMAGE_SAFETY). 모르면 None
 
     def has_image(self) -> bool:
         return len(self.images) > 0
@@ -208,7 +209,14 @@ class Session:
             text="\n".join(text_parts).strip(),
             images=images,
             usage=Session._parse_usage(getattr(response, "usage_metadata", None)),
+            finish_reason=Session._finish_reason(response),
         )
+
+    @staticmethod
+    def _finish_reason(response) -> str | None:
+        candidates = getattr(response, "candidates", None) or []
+        reason = getattr(candidates[0], "finish_reason", None) if candidates else None
+        return getattr(reason, "name", None) or (str(reason) if reason is not None else None)
 
     @staticmethod
     def _parse_usage(meta) -> dict:

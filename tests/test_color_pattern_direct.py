@@ -12,6 +12,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from services import engine, openai_images
+from services.color_pattern import photo_input
 from services.color_pattern.prompts import PATTERN_UNFOLD_PROMPT
 from services.color_pattern_direct import service
 from services.color_pattern_direct.prompts import DIRECT_UNFOLD_PROMPT
@@ -147,6 +148,14 @@ class DirectServiceTest(unittest.TestCase):
             for provider in ("google", "openai"):
                 with self.assertRaises(FileNotFoundError):
                     service.run(self.shoe, self.guide, out, provider=provider)
+
+    def test_generate_can_send_a_prompt_variant(self):
+        """후속 실험 조건은 같은 입력에 프롬프트만 바꿔 보낸다."""
+        client = RecordingClient([engine.StepResponse(images=[Image.new("RGB", (4, 6))])])
+        with patch.object(service.engine, "new_session", lambda model: client):
+            service.generate(photo_input.resolve(self.shoe), self.guide, "google", prompt="VARIANT")
+        last = client.calls[0]["parts"][-1]
+        self.assertEqual(last["len"], len("VARIANT"))
 
     def test_bad_guide_or_provider_fails_before_any_api_call(self):
         out = engine.RunOutput(self.tmp / "outputs", "bad")

@@ -187,6 +187,244 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(len(services.generates), 20)
 
 
+class HeelToeRunnerTest(unittest.TestCase):
+    """2026-12-01 후속 실험: direct_google과 같은 설정에 프롬프트만 다른 두 조건."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.photos = self.tmp / "photos"
+        for shoe in runner.SHOES:
+            (self.photos / shoe).mkdir(parents=True)
+            for view in ("lateral", "medial", "heel"):
+                Image.new("RGB", (4, 4)).save(self.photos / shoe / f"{view}.png")
+        self.guide = self.tmp / "guideline_2x3.png"
+        Image.new("RGB", (4, 6)).save(self.guide)
+        self.out = self.tmp / "2026-12-01_heel_toe"
+
+    def test_two_new_conditions_make_forty_images_under_their_own_root(self):
+        services = FakeServices()
+        paths = runner.run_experiment(self.photos, self.guide, self.out, services,
+                                      conditions=runner.HEEL_TOE_CONDITIONS)
+        self.assertEqual(runner.HEEL_TOE_CONDITIONS, ("heel_strict", "toe_stop"))
+        self.assertEqual(len(paths), 40)
+        self.assertTrue((self.out / "toe_stop" / "nike_shox_ride_2" / "run_4.png").exists())
+        rows = [json.loads(l) for l in (self.out / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 40)
+        by_condition = {r["condition"]: r for r in rows}
+        for condition in ("heel_strict", "toe_stop"):
+            row = by_condition[condition]
+            self.assertEqual(row["model"], "gemini-nano-banana-2.1")
+            self.assertEqual(row["settings"], runner.GEMINI_SETTINGS)
+            self.assertNotIn("survey", row["input_hashes"])
+        self.assertNotEqual(by_condition["heel_strict"]["input_hashes"]["prompt"],
+                            by_condition["toe_stop"]["input_hashes"]["prompt"])
+
+    def test_each_condition_hashes_the_prompt_it_sends(self):
+        from scripts.experiments.direct_color_pattern import prompt_variants
+        from services.color_pattern_direct.prompts import DIRECT_UNFOLD_PROMPT
+        import hashlib
+        expected = {"heel_strict": prompt_variants.HEEL_STRICT_PROMPT,
+                    "toe_stop": prompt_variants.TOE_STOP_PROMPT,
+                    "direct_google": DIRECT_UNFOLD_PROMPT}
+        self.assertEqual(runner.GOOGLE_DIRECT_PROMPTS, expected)
+        runner.run_experiment(self.photos, self.guide, self.out, FakeServices(),
+                              conditions=("heel_strict", "toe_stop"), shoes=runner.SHOES[:1], runs=1)
+        rows = [json.loads(l) for l in (self.out / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+        for row in rows:
+            self.assertEqual(row["input_hashes"]["prompt"],
+                             hashlib.sha256(expected[row["condition"]].encode("utf-8")).hexdigest())
+
+    def test_control_images_are_copied_never_moved_or_overwritten(self):
+        source = self.tmp / "2026-11-30_direct" / "direct_google"
+        for shoe in runner.SHOES:
+            for n in range(1, 5):
+                (source / shoe).mkdir(parents=True, exist_ok=True)
+                Image.new("RGB", (4, 6), (n, 0, 0)).save(source / shoe / f"run_{n}.png")
+        copied = runner.copy_control(source, self.out)
+        self.assertEqual(len(copied), 20)
+        self.assertTrue((source / "adidas_liteblaze" / "run_3.png").exists())
+        target = self.out / "control" / "adidas_liteblaze" / "run_3.png"
+        self.assertEqual(target.read_bytes(), (source / "adidas_liteblaze" / "run_3.png").read_bytes())
+
+        Image.new("RGB", (9, 9)).save(target)          # 이미 있는 파일은 덮어쓰지 않는다
+        self.assertEqual(runner.copy_control(source, self.out), [])
+        self.assertEqual(Image.open(target).size, (9, 9))
+
+
+class TemplateTopRunnerTest(unittest.TestCase):
+    """실험 3: 틀(current·open) × top 사진(notop·top), 자른 heel 반쪽, 신발 8종 × 2회."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.photos, self.crops = self.tmp / "photos", self.tmp / "crops"
+        for shoe in runner.TEMPLATE_SHOES:
+            (self.photos / shoe).mkdir(parents=True)
+            (self.crops / shoe).mkdir(parents=True)
+            for view in ("lateral", "medial", "heel", "top"):
+                Image.new("RGB", (4, 4)).save(self.photos / shoe / f"{view}.png")
+            for name in ("heel_lateral", "heel_medial", "top"):
+                Image.new("RGB", (5, 5), (len(name), 0, 0)).save(self.crops / shoe / f"{name}.png")
+        self.guide, self.open_guide = self.tmp / "current.png", self.tmp / "open.png"
+        Image.new("RGB", (4, 6)).save(self.guide)
+        Image.new("RGB", (4, 6), "white").save(self.open_guide)
+        self.out = self.tmp / "template_top"
+
+    def _run(self, services, **kwargs):
+        return runner.run_experiment(
+            self.photos, self.guide, self.out, services, conditions=runner.TEMPLATE_TOP_CONDITIONS,
+            shoes=runner.TEMPLATE_SHOES, runs=runner.TEMPLATE_RUNS,
+            crops_root=self.crops, open_guide_path=self.open_guide, **kwargs)
+
+    def _rows(self):
+        return [json.loads(l) for l in (self.out / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def test_four_conditions_eight_shoes_two_runs_make_sixty_four_images(self):
+        self.assertEqual(runner.TEMPLATE_TOP_CONDITIONS,
+                         ("current_notop", "current_top", "open_notop", "open_top"))
+        self.assertEqual(len(runner.TEMPLATE_SHOES), 8)
+        self.assertEqual(runner.EXPERIMENTS["template_top"][0], Path("outputs/experiments/template_top"))
+        paths = self._run(FakeServices())
+        self.assertEqual(len(paths), 64)
+        self.assertTrue((self.out / "open_top" / "nike_zoom_vomero_5" / "run_2.png").exists())
+        self.assertEqual(len(self._rows()), 64)
+
+    def test_each_condition_gets_its_frame_photos_and_prompt(self):
+        from scripts.experiments.direct_color_pattern import prompt_variants
+        import hashlib
+        sha = lambda b: hashlib.sha256(b).hexdigest()
+        services = FakeServices()
+        seen = {}
+        original = services.generate
+
+        def spy(condition, photos, guide_path, survey_text):
+            seen.setdefault(condition, ([label for label, _ in photos], guide_path))
+            return original(condition, photos, guide_path, survey_text)
+
+        services.generate = spy
+        self._run(services, )
+        heel_labels = ["바깥쪽 측면(lateral)", "안쪽 측면(medial)",
+                       "뒤쪽에서 본 모습(heel)의 바깥쪽(lateral) 절반", "뒤쪽에서 본 모습(heel)의 안쪽(medial) 절반"]
+        self.assertEqual(seen["current_notop"], (heel_labels, self.guide))
+        self.assertEqual(seen["open_top"], (heel_labels + ["위에서 본 모습(top)"], self.open_guide))
+        rows = {r["condition"]: r for r in self._rows()}
+        for condition, prompt in (("current_notop", prompt_variants.HEEL_HALVES_PROMPT),
+                                  ("open_top", prompt_variants.HEEL_HALVES_TOP_PROMPT)):
+            row = rows[condition]
+            self.assertEqual(row["model"], "gemini-nano-banana-2.1")
+            self.assertEqual(row["settings"], runner.GEMINI_SETTINGS)
+            self.assertEqual(row["input_hashes"]["prompt"], sha(prompt.encode("utf-8")))
+        self.assertEqual(set(rows["current_notop"]["input_hashes"]),
+                         {"lateral", "medial", "heel_lateral", "heel_medial", "guide", "prompt"})
+        self.assertIn("top", rows["open_top"]["input_hashes"])
+        self.assertEqual(rows["open_top"]["input_hashes"]["guide"], sha(self.open_guide.read_bytes()))
+        self.assertEqual(rows["current_notop"]["input_hashes"]["guide"], sha(self.guide.read_bytes()))
+
+    def test_a_missing_crop_or_open_frame_fails_before_any_paid_call(self):
+        (self.crops / runner.TEMPLATE_SHOES[-1] / "top.png").unlink()
+        services = FakeServices()
+        with self.assertRaises(FileNotFoundError):
+            self._run(services)
+        self.assertEqual(services.generates, [])
+        self.open_guide.unlink()
+        with self.assertRaises(FileNotFoundError):
+            runner.run_experiment(self.photos, self.guide, self.out, services,
+                                  conditions=("open_notop",), shoes=runner.TEMPLATE_SHOES[:1],
+                                  crops_root=self.crops, open_guide_path=self.open_guide)
+        self.assertEqual(services.generates, [])
+
+
+class V2TemplateRunnerTest(unittest.TestCase):
+    """실험 4: 반전 틀(mirror_top)과 v2 틀(v2_top), 신발 8종 × 2회, 빈 응답 최대 2회 재요청."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.photos = self.tmp / "photos"
+        for shoe in runner.TEMPLATE_SHOES:
+            (self.photos / shoe).mkdir(parents=True)
+            for view in ("lateral", "medial", "heel", "top", "front"):
+                Image.new("RGB", (4, 4)).save(self.photos / shoe / f"{view}.png")
+        self.guides = {"mirror_top": self.tmp / "mirror.png", "v2_top": self.tmp / "v2.png"}
+        Image.new("RGB", (4, 6), "red").save(self.guides["mirror_top"])
+        Image.new("RGB", (4, 6), "blue").save(self.guides["v2_top"])
+        self.guide = self.tmp / "default.png"
+        Image.new("RGB", (4, 6)).save(self.guide)
+        self.out = self.tmp / "v2_template"
+
+    def _run(self, services, **kwargs):
+        kwargs.setdefault("conditions", runner.V2_CONDITIONS)
+        kwargs.setdefault("shoes", runner.TEMPLATE_SHOES)
+        return runner.run_experiment(self.photos, self.guide, self.out, services,
+                                     runs=2, condition_guides=self.guides, **kwargs)
+
+    def _rows(self):
+        return [json.loads(l) for l in (self.out / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def test_two_conditions_eight_shoes_two_runs_make_thirty_two_images(self):
+        self.assertEqual(runner.V2_CONDITIONS, ("mirror_top", "v2_top"))
+        self.assertEqual(runner.EXPERIMENTS["v2_template"][:2],
+                         (Path("outputs/experiments/v2_template"), runner.V2_CONDITIONS))
+        self.assertEqual(runner.V2_GUIDES, {"mirror_top": Path("inputs/guides/guideline_2x3_mirror.png"),
+                                            "v2_top": Path("inputs/guides/guideline_v2_2x3.png")})
+        self.assertEqual(len(self._run(FakeServices())), 32)
+
+    def test_each_condition_sends_side_heel_top_photos_with_its_frame_and_prompt(self):
+        from scripts.experiments.direct_color_pattern import prompt_variants
+        import hashlib
+        services, seen = FakeServices(), {}
+        original = services.generate
+
+        def spy(condition, photos, guide_path, survey_text):
+            seen.setdefault(condition, ([Path(p).name for _, p in photos], guide_path))
+            return original(condition, photos, guide_path, survey_text)
+
+        services.generate = spy
+        self._run(services, shoes=runner.TEMPLATE_SHOES[:1])
+        for condition in runner.V2_CONDITIONS:
+            self.assertEqual(seen[condition],
+                             (["lateral.png", "medial.png", "heel.png", "top.png"], self.guides[condition]))
+        rows = {r["condition"]: r for r in self._rows()}
+        expected = {"mirror_top": prompt_variants.MIRROR_TOP_PROMPT, "v2_top": prompt_variants.V2_TOP_PROMPT}
+        for condition, prompt in expected.items():
+            hashes = rows[condition]["input_hashes"]
+            self.assertEqual(set(hashes), {"lateral", "medial", "heel", "top", "guide", "prompt"})
+            self.assertEqual(hashes["prompt"], hashlib.sha256(prompt.encode("utf-8")).hexdigest())
+            self.assertEqual(rows[condition]["model"], "gemini-nano-banana-2.1")
+
+    def test_empty_replies_are_retried_twice_and_every_attempt_is_recorded(self):
+        key = ("v2_top", runner.TEMPLATE_SHOES[0])
+
+        class Recording(FakeServices):
+            def generate(self, condition, photos, guide_path, survey_text):
+                response = super().generate(condition, photos, guide_path, survey_text)
+                response.finish_reason = "STOP" if response.images else "IMAGE_SAFETY"
+                response.text = "" if response.images else "만들 수 없어"
+                return response
+
+        services = Recording(always_empty={key})
+        self._run(services, shoes=runner.TEMPLATE_SHOES[:1])
+        rows = [r for r in self._rows() if (r["condition"], r["shoe"]) == key]
+        self.assertEqual(len(services.generates), 2 + 2 * 3)   # mirror 2회 + v2 2회 × 3번씩
+        for row in rows:
+            self.assertEqual((row["status"], row["empty_retries"]), ("no_image", 2))
+            self.assertEqual(row["attempts"], [{"finish_reason": "IMAGE_SAFETY", "text": "만들 수 없어", "images": 0}] * 3)
+            self.assertEqual(row["usage"], {"total_tokens": 3})
+        ok = next(r for r in self._rows() if r["condition"] == "mirror_top")
+        self.assertEqual(ok["attempts"], [{"finish_reason": "STOP", "text": "", "images": 1}])
+
+    def test_a_missing_frame_or_photo_fails_before_any_paid_call(self):
+        services = FakeServices()
+        (self.photos / runner.TEMPLATE_SHOES[-1] / "heel.png").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self._run(services)
+        self.assertEqual(services.generates, [])
+
+
 class MainTest(unittest.TestCase):
     def test_a_failure_prints_only_type_status_and_request_id(self):
         import contextlib
