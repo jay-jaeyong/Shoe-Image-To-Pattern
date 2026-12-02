@@ -74,6 +74,33 @@ def expected_v2() -> dict:
     return d
 
 
+def expected_base() -> dict:
+    """실험 5 공통(R64): 가이드라인의 표시를 "글자"로 부르던 네 문장만 "라벨"로."""
+    d = expected_v2()
+    d["reconstruct_rule"][1] = ("***가이드라인의 두 반쪽에 각각 '바깥쪽 측면(lateral)', '안쪽 측면(medial)'이라고 "
+                                "적혀 있어. 그 라벨이 적힌 반쪽이 그 면의 자리야***")
+    i = d["fit_rule"].index(BASE["fit_rule"][10])
+    d["fit_rule"][i] = ("***가이드라인에 적힌 라벨은 무엇을 어디에 놓으라는 지시일 뿐이야. 그 지시를 따르려고 외곽 "
+                        "형태를 바꾸지 마. 외곽은 언제나 가이드라인 그대로야***")
+    d["guideline_rule"][2] = ("***가이드라인에 '절개면', '바깥쪽 측면(lateral)', '안쪽 측면(medial)'이라고 적힌 라벨은 "
+                              "어디에 무엇을 놓으라는 지시일 뿐이야. 실물 원단에 없는 라벨이니까 결과물에 절대 쓰지 마***")
+    d["guideline_rule"][3] = ("***그 라벨을 원단 위에 인쇄된 것처럼 그리거나, 자수·양각으로 새기거나, 배경에 남기면 "
+                              "실패야. 지시를 지키되 라벨 자체는 지워***")
+    return d
+
+
+def expected_toelabel() -> dict:
+    """R65: 라벨 목록에 '토캡 절개', 앞코 V자 틈 항목 바로 뒤에 설명 한 항목."""
+    d = expected_base()
+    d["guideline_rule"][2] = ("***가이드라인에 '절개면', '토캡 절개', '바깥쪽 측면(lateral)', '안쪽 측면(medial)'이라고 "
+                              "적힌 라벨은 어디에 무엇을 놓으라는 지시일 뿐이야. 실물 원단에 없는 라벨이니까 결과물에 "
+                              "절대 쓰지 마***")
+    i = d["fit_rule"].index("***그 아래쪽 가운데에 위로 파고든 좁은 V자 틈이 앞코 절개야***")
+    d["fit_rule"][i + 1:i + 1] = ["가이드라인 아래쪽의 '토캡 절개'라는 라벨은 V자 틈이 토캡을 가르는 절개라는 표시야. "
+                                  "절개는 토캡 안에서 끝나"]
+    return d
+
+
 class V2TemplatePromptTest(unittest.TestCase):
     def test_mirror_top_changes_only_the_listed_sentences(self):
         self.assertEqual(json.loads(variants.MIRROR_TOP_PROMPT), expected_common())
@@ -97,6 +124,18 @@ class V2TemplatePromptTest(unittest.TestCase):
         for prompt in (variants.MIRROR_TOP_PROMPT, variants.V2_TOP_PROMPT):
             for phrase in ("왼쪽 반쪽", "오른쪽 반쪽", "왼쪽 '절개면'", "오른쪽 '절개면'", "아일릿 줄", "eyestay("):
                 self.assertNotIn(phrase, prompt)
+
+    def test_v2_base_calls_the_guideline_marks_labels(self):
+        self.assertEqual(json.loads(variants.V2_BASE_PROMPT), expected_base())
+
+    def test_v2_toelabel_also_names_and_explains_the_toe_cut_label(self):
+        self.assertEqual(json.loads(variants.V2_TOELABEL_PROMPT), expected_toelabel())
+
+    def test_logos_and_text_printed_on_the_shoe_are_still_called_text(self):
+        for prompt in (variants.V2_BASE_PROMPT, variants.V2_TOELABEL_PROMPT):
+            self.assertIn("**단, 신발 원단에 원래 박혀 있는 로고와 글자는 실물의 일부니까 그대로 둬. "
+                          "새로 붙이는 설명 라벨만 금지야**", prompt)
+            self.assertNotIn("적힌 글자", prompt)
 
 
 if __name__ == "__main__":

@@ -42,6 +42,11 @@ class FakeServices:
         return StepResponse(images=[Image.new("RGB", (4, 6))], usage={"total_tokens": 5})
 
 
+def without_seconds(attempts):
+    """시도별 소요 시간은 매번 달라서 따로 본다."""
+    return [{k: v for k, v in a.items() if k != "seconds"} for a in attempts]
+
+
 class RunnerTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -412,10 +417,17 @@ class V2TemplateRunnerTest(unittest.TestCase):
         self.assertEqual(len(services.generates), 2 + 2 * 3)   # mirror 2회 + v2 2회 × 3번씩
         for row in rows:
             self.assertEqual((row["status"], row["empty_retries"]), ("no_image", 2))
-            self.assertEqual(row["attempts"], [{"finish_reason": "IMAGE_SAFETY", "text": "만들 수 없어", "images": 0}] * 3)
+            self.assertEqual(without_seconds(row["attempts"]),
+                             [{"finish_reason": "IMAGE_SAFETY", "text": "만들 수 없어", "images": 0,
+                               "usage": {"total_tokens": 1}}] * 3)
             self.assertEqual(row["usage"], {"total_tokens": 3})
         ok = next(r for r in self._rows() if r["condition"] == "mirror_top")
-        self.assertEqual(ok["attempts"], [{"finish_reason": "STOP", "text": "", "images": 1}])
+        self.assertEqual(without_seconds(ok["attempts"]),
+                         [{"finish_reason": "STOP", "text": "", "images": 1, "usage": {"total_tokens": 5}}])
+        for row in self._rows():
+            for attempt in row["attempts"]:
+                self.assertIsInstance(attempt["seconds"], float)
+                self.assertGreaterEqual(attempt["seconds"], 0)
 
     def test_a_missing_frame_or_photo_fails_before_any_paid_call(self):
         services = FakeServices()
@@ -423,6 +435,98 @@ class V2TemplateRunnerTest(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             self._run(services)
         self.assertEqual(services.generates, [])
+
+
+class ToeLabelRunnerTest(unittest.TestCase):
+    """실험 5: v2 틀(v2_base)과 토캡 절개 라벨 틀(v2_toelabel), 신발 8종 × 2회 (R62, R66)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.photos = self.tmp / "photos"
+        for shoe in runner.TEMPLATE_SHOES:
+            (self.photos / shoe).mkdir(parents=True)
+            for view in ("lateral", "medial", "heel", "top", "front"):
+                Image.new("RGB", (4, 4)).save(self.photos / shoe / f"{view}.png")
+        self.guides = {"v2_base": self.tmp / "v2.png", "v2_toelabel": self.tmp / "toe.png"}
+        Image.new("RGB", (4, 6), "blue").save(self.guides["v2_base"])
+        Image.new("RGB", (4, 6), "green").save(self.guides["v2_toelabel"])
+        self.guide = self.tmp / "default.png"
+        Image.new("RGB", (4, 6)).save(self.guide)
+        self.out = self.tmp / "toe_label"
+
+    def _run(self, services, **kwargs):
+        kwargs.setdefault("shoes", runner.TEMPLATE_SHOES)
+        return runner.run_experiment(self.photos, self.guide, self.out, services, conditions=runner.TOE_LABEL_CONDITIONS,
+                                     runs=2, condition_guides=self.guides, **kwargs)
+
+    def _rows(self):
+        return [json.loads(l) for l in (self.out / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    def test_two_conditions_eight_shoes_two_runs_make_thirty_two_images(self):
+        self.assertEqual(runner.TOE_LABEL_CONDITIONS, ("v2_base", "v2_toelabel"))
+        self.assertEqual(runner.EXPERIMENTS["toe_label"],
+                         (Path("outputs/experiments/toe_label"), runner.TOE_LABEL_CONDITIONS, runner.TEMPLATE_SHOES, 2))
+        self.assertEqual(len(runner.TEMPLATE_SHOES), 8)
+        self.assertEqual(runner.TOE_LABEL_GUIDES, {"v2_base": Path("inputs/guides/guideline_v2_2x3.png"),
+                                                   "v2_toelabel": Path("inputs/guides/guideline_v2_2x3_toe.png")})
+        self.assertEqual(len(self._run(FakeServices())), 32)
+
+    def test_each_condition_sends_side_heel_top_photos_with_its_frame_prompt_and_token_limit(self):
+        from scripts.experiments.direct_color_pattern import prompt_variants
+        import hashlib
+        services, seen = FakeServices(), {}
+        original = services.generate
+
+        def spy(condition, photos, guide_path, survey_text):
+            seen.setdefault(condition, ([Path(p).name for _, p in photos], guide_path))
+            return original(condition, photos, guide_path, survey_text)
+
+        services.generate = spy
+        self._run(services, shoes=runner.TEMPLATE_SHOES[:1])
+        for condition in runner.TOE_LABEL_CONDITIONS:
+            self.assertEqual(seen[condition],
+                             (["lateral.png", "medial.png", "heel.png", "top.png"], self.guides[condition]))
+        rows = {r["condition"]: r for r in self._rows()}
+        expected = {"v2_base": prompt_variants.V2_BASE_PROMPT, "v2_toelabel": prompt_variants.V2_TOELABEL_PROMPT}
+        for condition, prompt in expected.items():
+            row = rows[condition]
+            self.assertEqual(row["input_hashes"]["prompt"], hashlib.sha256(prompt.encode("utf-8")).hexdigest())
+            self.assertEqual(row["model"], "gemini-nano-banana-2.1")
+            self.assertEqual(row["settings"], {"image_size": "2K", "aspect_ratio": "2:3", "thinking_level": "HIGH",
+                                               "temperature": 0, "max_output_tokens": 16384})
+
+    def test_empty_replies_are_retried_twice(self):
+        key = ("v2_toelabel", runner.TEMPLATE_SHOES[0])
+        services = FakeServices(always_empty={key})
+        self._run(services, shoes=runner.TEMPLATE_SHOES[:1])
+        row = next(r for r in self._rows() if (r["condition"], r["shoe"]) == key)
+        self.assertEqual((row["status"], row["empty_retries"], len(row["attempts"])), ("no_image", 2, 3))
+
+    def test_only_this_experiment_sends_the_16384_token_limit(self):
+        from unittest.mock import patch
+        from config.gemini import CHAT_CONFIG
+
+        sent = []
+
+        class FakeSession:
+            def send(self, parts, config=None):
+                sent.append(config)
+                return StepResponse()
+
+        with patch.object(runner.engine, "new_session", lambda model: FakeSession()), \
+             patch.object(runner.template_inputs, "build_parts", lambda *a: []):
+            for condition in ("v2_top", "v2_base", "v2_toelabel"):
+                runner.RealServices().generate(condition, [], self.guide, None)
+        self.assertIsNone(sent[0])                       # 실험 4는 세션 기본값 그대로
+        for config in sent[1:]:
+            self.assertEqual(config.max_output_tokens, 16384)
+            self.assertEqual((config.image_config.image_size, config.image_config.aspect_ratio), ("2K", "2:3"))
+            self.assertEqual(config.thinking_config.thinking_level.value, "HIGH")
+            self.assertEqual(config.temperature, 0)
+            self.assertEqual(config.response_modalities, CHAT_CONFIG.response_modalities)
+        self.assertIsNone(CHAT_CONFIG.max_output_tokens)   # 운영 기본값은 바꾸지 않는다
 
 
 class MainTest(unittest.TestCase):

@@ -30,6 +30,14 @@ top 조건은 같은 폴더의 top.png를 더한다.
 실험 4(v2_template)는 반전 틀(mirror_top)과 v2 틀(v2_top)을 신발 8종 × 2회로
 outputs/experiments/v2_template/에 만든다. inputs/photos의 lateral·medial·heel·top을 그대로 보내고,
 빈 이미지 응답은 최대 2회 다시 요청한다.
+
+실험 5(toe_label)는 v2 틀(v2_base)과 토캡 절개 라벨 틀(v2_toelabel)을 같은 입력으로 신발 8종 × 2회
+outputs/experiments/toe_label/에 만든다. 이 실험의 호출에만 max_output_tokens=16384를 준다
+(TOE_LABEL_CONFIG, 운영 설정은 그대로). 빈 이미지 응답은 최대 2회 다시 요청한다.
+
+    uv run python scripts/experiments/direct_color_pattern/run_experiment.py --experiment toe_label
+
+시도마다(attempts) 종료 사유, 응답 텍스트, 이미지 수, 토큰 사용량, 소요 시간을 남긴다.
 """
 
 from __future__ import annotations
@@ -46,7 +54,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
-from config.gemini import IMAGE_CONFIG, THINKING_CONFIG  # noqa: E402
+from config.gemini import CHAT_CONFIG, IMAGE_CONFIG, THINKING_CONFIG  # noqa: E402
 from scripts._common import DEFAULT_GUIDE, describe_error, setup_logging  # noqa: E402
 from services import engine, openai_images  # noqa: E402
 from services.color_pattern import photo_input, step_1_part_survey, step_2_pattern_unfold  # noqa: E402
@@ -56,7 +64,7 @@ from services.color_pattern_direct import service as direct  # noqa: E402
 from scripts.experiments.direct_color_pattern import template_inputs  # noqa: E402
 from scripts.experiments.direct_color_pattern.prompt_variants import (  # noqa: E402
     HEEL_HALVES_PROMPT, HEEL_HALVES_TOP_PROMPT, HEEL_STRICT_PROMPT, MIRROR_TOP_PROMPT, TOE_STOP_PROMPT,
-    V2_TOP_PROMPT,
+    V2_BASE_PROMPT, V2_TOELABEL_PROMPT, V2_TOP_PROMPT,
 )
 from services.color_pattern.schema import Survey  # noqa: E402
 from services.color_pattern_direct.prompts import DIRECT_UNFOLD_PROMPT  # noqa: E402
@@ -98,10 +106,25 @@ V2_GUIDES = {
 }
 V2_PROMPTS = {"mirror_top": MIRROR_TOP_PROMPT, "v2_top": V2_TOP_PROMPT}
 
-# 라벨·이미지 쌍을 직접 조립해 Gemini 세션으로 보내는 조건 (실험 3·4)
-LABELED_PROMPTS = {**TEMPLATE_PROMPTS, **V2_PROMPTS}
-# 빈 이미지 응답을 다시 요청하는 최대 횟수. 실험 4만 2회다 (R58).
-EMPTY_RETRIES = {condition: 2 for condition in V2_CONDITIONS}
+# 실험 5 (toe_label): 실험 4의 v2_top과 같은 입력, 틀과 프롬프트만 다르다 (R62).
+TOE_LABEL_CONDITIONS = ("v2_base", "v2_toelabel")
+TOE_LABEL_DIR = Path("outputs/experiments/toe_label")
+TOE_LABEL_GUIDES = {
+    "v2_base": Path("inputs/guides/guideline_v2_2x3.png"),
+    "v2_toelabel": Path("inputs/guides/guideline_v2_2x3_toe.png"),
+}
+TOE_LABEL_PROMPTS = {"v2_base": V2_BASE_PROMPT, "v2_toelabel": V2_TOELABEL_PROMPT}
+MAX_OUTPUT_TOKENS = 16384
+# 이 실험의 호출에만 쓰는 설정 (R66). 세션 기본값(CHAT_CONFIG)에 출력 토큰 한도만 더한다.
+TOE_LABEL_CONFIG = CHAT_CONFIG.model_copy(update={"max_output_tokens": MAX_OUTPUT_TOKENS})
+CALL_CONFIGS = {condition: TOE_LABEL_CONFIG for condition in TOE_LABEL_CONDITIONS}
+
+# inputs/photos의 lateral·medial·heel·top을 그대로 보내는 조건 (실험 4·5)
+SIDE_HEEL_TOP_PROMPTS = {**V2_PROMPTS, **TOE_LABEL_PROMPTS}
+# 라벨·이미지 쌍을 직접 조립해 Gemini 세션으로 보내는 조건 (실험 3·4·5)
+LABELED_PROMPTS = {**TEMPLATE_PROMPTS, **SIDE_HEEL_TOP_PROMPTS}
+# 빈 이미지 응답을 다시 요청하는 최대 횟수. 실험 4·5는 2회다 (R58, R66).
+EMPTY_RETRIES = {condition: 2 for condition in SIDE_HEEL_TOP_PROMPTS}
 
 # 이름 → (출력 폴더, 조건, 신발, 회차)
 EXPERIMENTS = {
@@ -109,6 +132,7 @@ EXPERIMENTS = {
     "heel_toe": (HEEL_TOE_DIR, HEEL_TOE_CONDITIONS, SHOES, RUNS),
     "template_top": (TEMPLATE_DIR, TEMPLATE_TOP_CONDITIONS, TEMPLATE_SHOES, TEMPLATE_RUNS),
     "v2_template": (V2_DIR, V2_CONDITIONS, TEMPLATE_SHOES, 2),
+    "toe_label": (TOE_LABEL_DIR, TOE_LABEL_CONDITIONS, TEMPLATE_SHOES, 2),
 }
 # Gemini 바로 생성 조건마다 보내는 프롬프트.
 GOOGLE_DIRECT_PROMPTS = {
@@ -159,7 +183,8 @@ class RealServices:
             return recorder.last
         if condition in LABELED_PROMPTS:
             session = engine.new_session(direct.MODEL)
-            return session.send(template_inputs.build_parts(photos, guide_path, LABELED_PROMPTS[condition]))
+            return session.send(template_inputs.build_parts(photos, guide_path, LABELED_PROMPTS[condition]),
+                                config=CALL_CONFIGS.get(condition))
         if condition in GOOGLE_DIRECT_PROMPTS:
             return direct.generate(photos, guide_path, "google",
                                    prompt=GOOGLE_DIRECT_PROMPTS[condition])
@@ -180,7 +205,10 @@ def _describe(condition: str, photos, guide_path: Path, survey_text: str | None)
         hashes = {template_inputs.input_name(label): _sha(Path(path).read_bytes()) for label, path in photos}
         hashes["guide"] = _sha(Path(guide_path).read_bytes())
         hashes["prompt"] = _sha(LABELED_PROMPTS[condition].encode("utf-8"))
-        return {"model": direct.MODEL, "settings": GEMINI_SETTINGS, "input_hashes": hashes}
+        settings = GEMINI_SETTINGS
+        if condition in CALL_CONFIGS:
+            settings = {**settings, "max_output_tokens": CALL_CONFIGS[condition].max_output_tokens}
+        return {"model": direct.MODEL, "settings": settings, "input_hashes": hashes}
     sent = photo_input.unfold_photos(photos)
     if condition == "upgraded":
         model = {"survey": color_pattern.SURVEY_MODEL, "unfold": color_pattern.UNFOLD_MODEL}
@@ -267,18 +295,18 @@ def run_experiment(
 
     재요청 뒤에도 이미지가 없던 회차(status "no_image")는 다시 돌려도 건너뛴다.
     rerun_empty=True일 때만 다시 요청한다. 실험 3 조건은 crops_root의 자른 사진과,
-    open 조건이면 open_guide_path의 틀을 쓴다. 실험 4 조건은 condition_guides(기본 V2_GUIDES)의
-    틀을 쓴다. 빈 이미지 응답은 EMPTY_RETRIES(기본 1회)만큼 다시 요청하고, 시도마다 종료 사유와
-    응답 텍스트를 attempts에 남긴다.
+    open 조건이면 open_guide_path의 틀을 쓴다. 실험 4·5 조건은 condition_guides(기본 V2_GUIDES와
+    TOE_LABEL_GUIDES)의 틀을 쓴다. 빈 이미지 응답은 EMPTY_RETRIES(기본 1회)만큼 다시 요청하고, 시도마다 종료 사유와
+    응답 텍스트, 토큰 사용량, 소요 시간을 attempts에 남긴다.
     """
-    condition_guides = V2_GUIDES if condition_guides is None else condition_guides
+    condition_guides = {**V2_GUIDES, **TOE_LABEL_GUIDES} if condition_guides is None else condition_guides
     images.load(guide_path)   # 첫 유료 요청 전에 가이드 경로를 확인한다
     conditions = tuple(dict.fromkeys(conditions))   # 같은 조건을 두 번 돌리지 않는다
 
     def inputs_for(condition: str, shoe: str):
         """(보낼 사진 목록, 틀). 실험 3 조건만 자른 사진과 조건별 틀을 쓴다."""
         photos = photo_input.resolve(Path(photos_root) / shoe)
-        if condition in V2_PROMPTS:
+        if condition in SIDE_HEEL_TOP_PROMPTS:
             return template_inputs.side_heel_top_photos(photos), condition_guides[condition]
         if condition not in TEMPLATE_PROMPTS:
             return photos, guide_path
@@ -330,10 +358,12 @@ def run_experiment(
                 retries, usage, attempts = 0, {}, []
                 try:
                     while True:
+                        attempt_start = time.monotonic()
                         response = services.generate(condition, photos, frame, survey_text)
                         usage = _sum_usage(usage, response.usage) if attempts else response.usage
                         attempts.append({"finish_reason": response.finish_reason, "text": response.text,
-                                         "images": len(response.images)})
+                                         "images": len(response.images), "usage": response.usage,
+                                         "seconds": round(time.monotonic() - attempt_start, 2)})
                         if response.images or retries >= EMPTY_RETRIES.get(condition, 1):
                             break
                         retries += 1
@@ -368,8 +398,10 @@ def run_experiment(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="바로 생성 실험을 돌립니다 (유료 API 호출).")
     parser.add_argument("--experiment", choices=sorted(EXPERIMENTS), default="direct",
-                        help="direct: 2026-11-30 실험, heel_toe: 2026-12-01 후속 실험, template_top: 실험 3, v2_template: 실험 4")
-    parser.add_argument("--conditions", nargs="+", choices=CONDITIONS + HEEL_TOE_CONDITIONS + TEMPLATE_TOP_CONDITIONS + V2_CONDITIONS,
+                        help="direct: 2026-11-30 실험, heel_toe: 2026-12-01 후속 실험, template_top: 실험 3, v2_template: 실험 4, toe_label: 실험 5")
+    parser.add_argument("--conditions", nargs="+",
+                        choices=CONDITIONS + HEEL_TOE_CONDITIONS + TEMPLATE_TOP_CONDITIONS + V2_CONDITIONS
+                        + TOE_LABEL_CONDITIONS,
                         help="기본값은 실험의 조건 전부")
     parser.add_argument("--guide", default=str(DEFAULT_GUIDE))
     parser.add_argument("--rerun-empty", action="store_true",

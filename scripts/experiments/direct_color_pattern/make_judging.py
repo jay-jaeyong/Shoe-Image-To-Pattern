@@ -30,7 +30,8 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.experiments.direct_color_pattern.run_experiment import (  # noqa: E402
     CONDITIONS, CONTROL, HEEL_TOE_CONDITIONS, HEEL_TOE_DIR, OUT_DIR, RUNS, SHOES,
-    TEMPLATE_DIR, TEMPLATE_RUNS, TEMPLATE_SHOES, TEMPLATE_TOP_CONDITIONS, V2_CONDITIONS, V2_DIR,
+    TEMPLATE_DIR, TEMPLATE_RUNS, TEMPLATE_SHOES, TEMPLATE_TOP_CONDITIONS, TOE_LABEL_CONDITIONS, TOE_LABEL_DIR,
+    V2_CONDITIONS, V2_DIR,
 )
 
 FEATURES_FILE = Path(__file__).parent / "features.json"
@@ -108,6 +109,11 @@ LAYOUTS = {
     # 실험 4 (R59): 앞코는 택일 항목, 맞음/틀림 구역 10개
     "v2_template": Layout(
         V2_DIR, V2_CONDITIONS, TEMPLATE_HEEL_CHOICES, toe_choices=V2_TOE_CHOICES, zones=V2_ZONES,
+        shoes=TEMPLATE_SHOES, runs=2, use_features=False, pick_best=True, count_passes=True,
+    ),
+    # 실험 5 (R67): 판정 항목은 실험 4와 같다
+    "toe_label": Layout(
+        TOE_LABEL_DIR, TOE_LABEL_CONDITIONS, TEMPLATE_HEEL_CHOICES, toe_choices=V2_TOE_CHOICES, zones=V2_ZONES,
         shoes=TEMPLATE_SHOES, runs=2, use_features=False, pick_best=True, count_passes=True,
     ),
 }
@@ -443,7 +449,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true",
                         help="이미 있는 대응표(key.json)를 새 ID로 덮어씁니다")
     parser.add_argument("--experiment", choices=sorted(LAYOUTS), default="direct",
-                        help="direct: 2026-11-30 실험, heel_toe: 2026-12-01 후속 실험, template_top: 실험 3, v2_template: 실험 4")
+                        help="direct: 2026-11-30 실험, heel_toe: 2026-12-01 후속 실험, template_top: 실험 3, v2_template: 실험 4, toe_label: 실험 5")
     args = parser.parse_args(argv)
     layout = LAYOUTS[args.experiment]
     features = load_features() if layout.use_features else {shoe: [] for shoe in layout.shoes}
@@ -452,6 +458,10 @@ def main(argv: list[str] | None = None) -> int:
         # 실험 3 판정에서 고른다. 항목이 달라 패턴 정확도만 비교한다.
         calibration = pick_calibration(TEMPLATE_DIR, TEMPLATE_SHOES, count=10,
                                        conditions=TEMPLATE_TOP_CONDITIONS, require=("pattern_accuracy",))
+    if args.experiment == "toe_label":
+        # 실험 4 판정에서 고른다(R67). 패턴 정확도만 비교한다.
+        calibration = pick_calibration(V2_DIR, TEMPLATE_SHOES, count=10,
+                                       conditions=V2_CONDITIONS, require=("pattern_accuracy",))
     if args.experiment == "template_top":
         calibration = pick_calibration(HEEL_TOE_DIR, SHOES, count=10)
         # 보정 장을 고르는 무작위성은 고정하지 않는다. 고른 결과는 key.json에 남는다.

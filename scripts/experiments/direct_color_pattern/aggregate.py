@@ -10,6 +10,11 @@ key.json을 읽어 가린 ID를 조건으로 되돌린다. 표는 judging/aggreg
 
 실험 3(template_top)은 요인별 효과 표(R51)를 judging/aggregate_factors.md에, 보정 일치도(R50)를
 judging/aggregate_calibration.md에 더 쓴다.
+
+실험 4(v2_template)와 실험 5(toe_label)는 채택 판정을 judging/aggregate_verdict.md에, 보정 일치도를
+judging/aggregate_calibration.md에 더 쓴다. 실험 5의 판정 파일에는 runs.jsonl에서 센 MAX_TOKENS 시도 수도 들어간다.
+
+    uv run python scripts/experiments/direct_color_pattern/aggregate.py --experiment toe_label judgments_*.json
 """
 
 from __future__ import annotations
@@ -355,11 +360,100 @@ def v2_verdict_markdown(verdict: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+# ── 실험 5: 토캡 절개 라벨 채택·기각 (R68) ───────────────────────────────
+TOE_CONTROL, TOE_CANDIDATE = "v2_base", "v2_toelabel"
+TOE_ARTEFACT_ZONE = V2_ZONES[6]   # 틀의 선·글자가 남지 않았다
+TOE_ADOPT_MARGIN = 3              # 토캡 합격이 대조군보다 3장 이상 많아야 채택
+TOE_ARTEFACT_MARGIN = 2           # 틀 흔적 틀림이 2장 이상 많으면 기각
+TOE_PASS_DROP_LIMIT = 3           # 장별 합격이 3장 이상 줄면 기각
+MAX_OUTPUT_TOKENS = 16384
+NEAR_LIMIT = 0.95                 # 출력+사고 토큰이 한도의 95% 이상이면 한도까지 쓴 것으로 본다
+
+
+def toe_verdict(judgment_docs: list[dict], key: dict[str, dict]) -> dict:
+    """R68 판정. 토캡 합격·틀 흔적·장별 합격은 장 수로, 나아진·나빠진 신발은 신발별 토캡 합격 수로 센다."""
+    judged: dict[str, dict] = {}
+    for doc in judgment_docs:
+        judged.update(doc["judgments"])
+    cells: dict[tuple[str, str], list[dict]] = {}
+    for image_id, entry in key.items():
+        if entry["condition"] in (TOE_CONTROL, TOE_CANDIDATE):
+            cells.setdefault((entry["shoe"], entry["condition"]), []).append(judged.get(image_id) or {})
+
+    def toe_passes(js) -> int:
+        return sum(j.get("toe_cut") == V2_TOE_CHOICES[0] for j in js)
+
+    def total(condition: str, measure) -> int:
+        return sum(measure(js) for (_, c), js in cells.items() if c == condition)
+
+    conditions = (TOE_CONTROL, TOE_CANDIDATE)
+    toe = {c: total(c, toe_passes) for c in conditions}
+    artefact = {c: total(c, lambda js: sum((j.get("zones") or {}).get(TOE_ARTEFACT_ZONE) == "틀림" for j in js))
+                for c in conditions}
+    passes = {c: total(c, lambda js: sum(v2_image_passes(j) for j in js)) for c in conditions}
+    shoes = sorted({shoe for shoe, _ in cells})
+    diffs = [toe_passes(cells.get((s, TOE_CANDIDATE), [])) - toe_passes(cells.get((s, TOE_CONTROL), []))
+             for s in shoes]
+    improved, worse = sum(d > 0 for d in diffs), sum(d < 0 for d in diffs)
+    reject = (artefact[TOE_CANDIDATE] - artefact[TOE_CONTROL] >= TOE_ARTEFACT_MARGIN
+              or passes[TOE_CONTROL] - passes[TOE_CANDIDATE] >= TOE_PASS_DROP_LIMIT)
+    adopt = toe[TOE_CANDIDATE] - toe[TOE_CONTROL] >= TOE_ADOPT_MARGIN and improved > worse
+    return {"toe_pass": toe, "improved_shoes": improved, "worse_shoes": worse, "shoes": len(shoes),
+            "artefact": artefact, "pass": passes, "decision": "기각" if reject else "채택" if adopt else "미채택"}
+
+
+def max_tokens_report(rows: list[dict], limit: int = MAX_OUTPUT_TOKENS) -> dict:
+    """runs.jsonl의 시도 중 MAX_TOKENS로 끝난 수와, 그중 출력+사고 토큰이 한도 근처까지 간 수.
+
+    출력 토큰 한도에는 사고 토큰도 들어가므로 두 값을 더해 본다.
+    """
+    report = {"attempts": 0, "max_tokens": 0, "near_limit": 0, "items": []}
+    for row in rows:
+        for attempt in row.get("attempts") or []:
+            report["attempts"] += 1
+            if attempt.get("finish_reason") != "MAX_TOKENS":
+                continue
+            usage = attempt.get("usage") or {}
+            output, thoughts = usage.get("output_tokens") or 0, usage.get("thoughts_tokens") or 0
+            near = output + thoughts >= limit * NEAR_LIMIT
+            report["max_tokens"] += 1
+            report["near_limit"] += near
+            report["items"].append({"condition": row["condition"], "shoe": row["shoe"], "run": row["run"],
+                                    "output_tokens": output, "thoughts_tokens": thoughts, "near_limit": near})
+    return report
+
+
+def toe_verdict_markdown(verdict: dict, tokens: dict) -> str:
+    toe, art, passes = verdict["toe_pass"], verdict["artefact"], verdict["pass"]
+    lines = [
+        "# 토캡 절개 라벨 채택 판정 (R68)", "",
+        f"- 결정: **{verdict['decision']}**",
+        f"- 토캡 합격('{V2_TOE_CHOICES[0]}'): 대조군({TOE_CONTROL}) {toe[TOE_CONTROL]}장, "
+        f"{TOE_CANDIDATE} {toe[TOE_CANDIDATE]}장 (채택에 {TOE_ADOPT_MARGIN}장 이상 많아야 함)",
+        f"- 토캡 합격이 나아진 신발 {verdict['improved_shoes']}종, 나빠진 신발 {verdict['worse_shoes']}종 "
+        f"(전체 {verdict['shoes']}종, 채택에 나아진 신발이 더 많아야 함)",
+        f"- '{TOE_ARTEFACT_ZONE}'가 틀림인 장: {TOE_CONTROL} {art[TOE_CONTROL]}장, {TOE_CANDIDATE} "
+        f"{art[TOE_CANDIDATE]}장 ({TOE_ARTEFACT_MARGIN}장 이상 많으면 기각)",
+        f"- 장별 합격: {TOE_CONTROL} {passes[TOE_CONTROL]}장, {TOE_CANDIDATE} {passes[TOE_CANDIDATE]}장 "
+        f"({TOE_PASS_DROP_LIMIT}장 이상 줄면 기각)", "",
+        f"## 출력 토큰 한도({MAX_OUTPUT_TOKENS})", "",
+        f"- 전체 시도: {tokens['attempts']}회",
+        f"- MAX_TOKENS로 끝난 시도: {tokens['max_tokens']}회",
+        f"- 그중 출력+사고 토큰이 한도({MAX_OUTPUT_TOKENS}) 근처까지 쓴 것: {tokens['near_limit']}회 "
+        f"({round(NEAR_LIMIT * 100)}% 이상)",
+    ]
+    if tokens["items"]:
+        lines += ["", "| 조건 | 신발 | 회차 | 출력 토큰 | 사고 토큰 | 한도 근처 |", "|---|---|---|---|---|---|"]
+        lines += [f"| {i['condition']} | {i['shoe']} | {i['run']} | {i['output_tokens']} | {i['thoughts_tokens']} | "
+                  f"{'예' if i['near_limit'] else '아니오'} |" for i in tokens["items"]]
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str]) -> int:
     """표는 출력하고 judging/aggregate_table.md에, 평가 이유는 judging/aggregate_reasons.md에 쓴다."""
     parser = argparse.ArgumentParser(description="판정 JSON을 집계합니다.")
     parser.add_argument("--experiment", choices=sorted(LAYOUTS), default="direct",
-                        help="direct: 2026-11-30 실험, heel_toe: 2026-12-01 후속 실험, template_top: 실험 3, v2_template: 실험 4")
+                        help="direct: 2026-11-30 실험, heel_toe: 2026-12-01 후속 실험, template_top: 실험 3, v2_template: 실험 4, toe_label: 실험 5")
     parser.add_argument("exports", nargs="+", help="judgments_<신발>.json 파일들")
     args = parser.parse_args(argv)
     layout = LAYOUTS[args.experiment]
@@ -383,6 +477,15 @@ def main(argv: list[str]) -> int:
         print(calibration)
     if args.experiment == "v2_template":
         verdict = v2_verdict_markdown(v2_verdict(docs, key))
+        calibration = calibration_markdown(calibration_report(docs, key, compare_heel=False))
+        (judging / "aggregate_verdict.md").write_text(verdict, encoding="utf-8")
+        (judging / "aggregate_calibration.md").write_text(calibration, encoding="utf-8")
+        print(verdict)
+        print(calibration)
+    if args.experiment == "toe_label":
+        runs_log = layout.out_dir / "runs.jsonl"
+        rows = [json.loads(line) for line in runs_log.read_text(encoding="utf-8").splitlines() if line]
+        verdict = toe_verdict_markdown(toe_verdict(docs, key), max_tokens_report(rows))
         calibration = calibration_markdown(calibration_report(docs, key, compare_heel=False))
         (judging / "aggregate_verdict.md").write_text(verdict, encoding="utf-8")
         (judging / "aggregate_calibration.md").write_text(calibration, encoding="utf-8")
