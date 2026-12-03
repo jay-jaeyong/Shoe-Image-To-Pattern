@@ -17,7 +17,9 @@ from services.color_pattern.prompts import PATTERN_UNFOLD_PROMPT
 from services.color_pattern_direct import service
 from services.color_pattern_direct.background_cleanup import GuideOutlineError
 from services.color_pattern_direct.prompts import DIRECT_UNFOLD_PROMPT
-from scripts.experiments.direct_color_pattern.prompt_variants import BASE_DIRECT_PROMPT, V2_BASE_PROMPT
+from scripts.experiments.direct_color_pattern.prompt_variants import (
+    BASE_DIRECT_PROMPT, LABEL_COMPARE_PROMPT, V2_BASE_PROMPT,
+)
 from tests.golden_parts import RecordingClient, describe_part
 
 
@@ -32,20 +34,73 @@ LABEL_ITEM = ("***가이드라인의 라벨 글자('절개면', '바깥쪽 측�
               "결과물의 어디에도, 여백에도 남기면 안 돼. 가이드라인에 없는 라벨을 새로 지어 적어도 실패야***")
 
 
+# 2026-12-03: 왼쪽 신발 한 짝 전제 (LABEL_COMPARE_PROMPT에서 바뀐 문장, 고정 문구).
+LEFT_SHOE_ITEM = "***네 사진은 모두 왼쪽 신발 한 짝을 찍은 거야. 결과물은 그 왼쪽 신발 한 짝의 갑피를 펼친 컬러 패턴 한 덩어리야***"
+BASELINE_PHOTO_ITEM = ("그중 '바깥쪽 측면(lateral)' 라벨이 붙은 사진이 기준 사진이야. "
+                       "전체 형태와 비율은 이 사진을 따라")
+HEEL_BACK_ITEM = ("뒤쪽(heel) 사진은 왼쪽 신발을 뒤에서 찍은 거야. 뒤에서 정면으로 찍었으면 바깥쪽(lateral) 절반은 "
+                  "사진 왼쪽, 안쪽(medial) 절반은 사진 오른쪽이야. 바깥쪽 절반은 '바깥쪽 측면(lateral)'이라고 적힌 "
+                  "반쪽의 절개면에, 안쪽 절반은 '안쪽 측면(medial)'이라고 적힌 반쪽의 절개면에 놓여")
+MEDIAL_AS_PHOTOGRAPHED_ITEM = ("***안쪽면은 medial 사진에 찍힌 그대로 그려. lateral 사진을 반전해서 쓰지 마. "
+                               "두 면은 실제로 다를 수 있어***")
+HEEL_EDGE_ITEM = ("**medial 사진에서 가려진 뒤꿈치 쪽 안쪽면 가장자리는 '뒤쪽에서 본 모습(heel)' 사진에서 "
+                  "근거를 찾아**")
+HIDDEN_AREA_ITEM = ("2순위 — 사진에 안 찍혔어도 신발에 반드시 있는 자리(앞코 안쪽, 뒤꿈치 안쪽처럼 네 사진 어디에도 "
+                    "안 보이는 자리)는 원단으로 채운다. 주변 원단과 네 사진에서 이어지는 근거로 복원한다")
+
+VAMP_CONTINUITY_ITEM = ("***두 반쪽은 측면 사진 두 장을 오려서 좌우에 나란히 놓은 두 조각이 아니야. 두 반쪽은 발등(vamp)에서 "
+                        "원단으로 이어진 한 장이야. 이어진 발등은 '위에서 본 모습(top)' 사진대로 그려***")
+LACES_TONGUE_SUFFIX = (". 신발끈과 설포는 사진에 찍혀 있어도 옮기지 않는다. "
+                       "끈이 꿰어 있던 아일릿은 빈 구멍으로 둔다")
+
+# 2026-12-03: 가이드라인 크기 모순 해소 (4순위, 5순위, input[8], fit_rule[7], 고정 문구).
+FIT_PRIORITY_4 = ("4순위 — 부품 경계, 재봉선, 아일릿 위치와 개수, 무늬 배치는 실물 비율 그대로 옮긴다. "
+                  "가이드라인에 맞추려고 일부만 늘리거나 줄이거나 옮기지 않는다. "
+                  "패턴 전체를 같은 비율로 줄이는 것은 여기에 해당하지 않는다")
+FIT_PRIORITY_5 = ("5순위 — 패턴의 바깥 재단선은 가이드라인 외곽선과 같은 크기로 같은 자리에 놓는다. "
+                  "패턴의 크기와 자리는 화면이 아니라 가이드라인 외곽선이 정한다. "
+                  "4순위를 지키느라 패턴이 외곽선보다 커지면 패턴 전체를 같은 비율로 줄여 외곽선 안에 넣는다")
+FIT_PHOTO_ITEM = ("그중 '바깥쪽 측면(lateral)' 라벨이 붙은 사진이 기준 사진이야. "
+                  "부품의 형태와 부품끼리의 비율은 이 사진을 따라. 결과물의 바깥 형태와 크기는 가이드라인을 따라")
+FIT_RULE_7 = ("***패턴이 가이드라인 밖으로 조금이라도 튀어나오거나 삐져나오면 안돼. "
+              "넘치면 잘라내지 말고 패턴 전체를 줄여***")
+
+
 class DirectPromptTest(unittest.TestCase):
     def test_prompt_never_mentions_the_survey(self):
         self.assertNotIn("명세서", DIRECT_UNFOLD_PROMPT)
         self.assertNotIn("Step 1", DIRECT_UNFOLD_PROMPT)
 
     def test_prompt_keeps_every_rule_key_in_order(self):
-        self.assertEqual(list(json.loads(DIRECT_UNFOLD_PROMPT)),
-                         list(json.loads(PATTERN_UNFOLD_PROMPT)))
+        expected = [key for key in json.loads(PATTERN_UNFOLD_PROMPT) if key != "pair_rule"]
+        self.assertEqual(list(json.loads(DIRECT_UNFOLD_PROMPT)), expected)
 
     def test_prompt_is_the_v2_experiment_prompt_plus_the_label_and_outline_sentences(self):
         expected = json.loads(V2_BASE_PROMPT)
         background = expected["background_rule"]
         background[background.index(OLD_EXCEPTION)] = NEW_EXCEPTION
         expected["guideline_rule"] += [OUTLINE_ITEM, LABEL_ITEM]
+        actual = json.loads(LABEL_COMPARE_PROMPT)
+        self.assertEqual(list(actual), list(expected))
+        self.assertEqual(actual, expected)
+
+    def test_prompt_is_the_label_compare_prompt_plus_the_left_shoe_vamp_laces_and_fit_edits(self):
+        expected = json.loads(LABEL_COMPARE_PROMPT)
+        expected["input"].insert(0, LEFT_SHOE_ITEM)
+        expected["input"][7] = BASELINE_PHOTO_ITEM
+        del expected["pair_rule"]
+        expected["heel_rule"][8] = HEEL_BACK_ITEM
+        reconstruct = expected["reconstruct_rule"]
+        reconstruct[6], reconstruct[7] = MEDIAL_AS_PHOTOGRAPHED_ITEM, HEEL_EDGE_ITEM
+        for index in (13, 9, 8, 5):
+            del reconstruct[index]
+        del expected["task_rule"][5]
+        expected["priority"][5] = HIDDEN_AREA_ITEM
+        expected["input"].insert(3, VAMP_CONTINUITY_ITEM)
+        expected["priority"][4] += LACES_TONGUE_SUFFIX
+        expected["priority"][9], expected["priority"][10] = FIT_PRIORITY_4, FIT_PRIORITY_5
+        expected["input"][8] = FIT_PHOTO_ITEM
+        expected["fit_rule"][7] = FIT_RULE_7
         actual = json.loads(DIRECT_UNFOLD_PROMPT)
         self.assertEqual(list(actual), list(expected))
         self.assertEqual(actual, expected)
@@ -164,7 +219,50 @@ class DirectServiceTest(unittest.TestCase):
         empty = [engine.StepResponse(images=[])] * 3
         with self.assertRaises(service.NoImageError) as ctx:
             self._run(empty)
-        self.assertEqual(str(ctx.exception), service.NoImageError.MESSAGE)
+        self.assertTrue(str(ctx.exception).startswith(service.NoImageError.MESSAGE))
+
+    def _empty(self, reason, text=""):
+        return engine.StepResponse(images=[], text=text, finish_reason=reason,
+                                   usage={"input_tokens": 9000, "output_tokens": 120, "thoughts_tokens": 800})
+
+    def test_every_empty_attempt_is_logged_with_why_it_returned_no_image(self):
+        long_text = "이미지를 만들 수 없습니다. " * 30
+        responses = [self._empty("NO_IMAGE", long_text), self._empty("IMAGE_SAFETY"), self._empty(None)]
+        with self.assertLogs(service.logger, "WARNING") as logs, self.assertRaises(service.NoImageError):
+            self._run(responses)
+        warnings = [r.getMessage() for r in logs.records if r.levelname == "WARNING"]
+        self.assertEqual(len(warnings), 3)
+        first = warnings[0]
+        for part in ("1/3", "NO_IMAGE", "이미지 0장", "출력 120", "생각 800", "초"):
+            self.assertIn(part, first)
+        self.assertIn(long_text[:200], first)
+        self.assertNotIn(long_text[:201], first)
+        self.assertIn("IMAGE_SAFETY", warnings[1])
+        self.assertIn("3/3", warnings[2])
+
+    def test_no_image_error_lists_the_finish_reasons(self):
+        responses = [self._empty("NO_IMAGE"), self._empty("NO_IMAGE"), self._empty("IMAGE_SAFETY")]
+        with self.assertRaises(service.NoImageError) as ctx:
+            self._run(responses)
+        self.assertIn("NO_IMAGE, NO_IMAGE, IMAGE_SAFETY", str(ctx.exception))
+
+    def test_attempt_records_are_saved_next_to_the_step(self):
+        responses = [self._empty("NO_IMAGE", "메모"), engine.StepResponse(images=[Image.new("RGB", (4, 6))],
+                                                                         finish_reason="STOP")]
+        _, path = self._run(responses)
+        records = json.loads((path.parent / "step_1_direct_unfold_attempts.json").read_text(encoding="utf-8"))
+        self.assertEqual([(r["attempt"], r["finish_reason"], r["images"]) for r in records],
+                         [(1, "NO_IMAGE", 0), (2, "STOP", 1)])
+        self.assertEqual((records[0]["output_tokens"], records[0]["thoughts_tokens"], records[0]["text"]),
+                         (120, 800, "메모"))
+        self.assertIn("seconds", records[0])
+
+    def test_attempt_records_are_saved_when_every_attempt_fails(self):
+        with self.assertRaises(service.NoImageError):
+            self._run([self._empty("NO_IMAGE")] * 3)
+        folder = self.tmp / "outputs" / "run1" / "color_pattern_direct"
+        records = json.loads((folder / "step_1_direct_unfold_attempts.json").read_text(encoding="utf-8"))
+        self.assertEqual([r["finish_reason"] for r in records], ["NO_IMAGE"] * 3)
 
     def test_stale_raw_and_generated_pngs_are_cleared_before_a_run(self):
         self._run([engine.StepResponse(images=[Image.new("RGB", (4, 6))])])

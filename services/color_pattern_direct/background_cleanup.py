@@ -25,6 +25,10 @@ WHITE_LEVEL 미만)을 "흰색이 아닌 픽셀"로 본다. 투명도가 있으�
 바깥 RING픽셀 띠에서 흰색에 가까운 픽셀(다른 덩어리, 다른 지운 자리, 본체 근처는 뺌)의 채널별
 중앙값이다. 그런 픽셀이 하나도 없으면 흰색으로 채운다.
 
+그다음 패턴 본체에 붙은 가는 지시선도 지운다(erase_thin_lines). 틀 실루엣 밖에서 배경보다 THIN_LINE_MARGIN
+넘게 어둡고 무채색이며 THIN_KERNEL 열기에서 사라지는 가는 픽셀의 덩어리 가운데, 길고 곧고 실루엣에서 멀리
+뻗었고 둘레가 허공(흰색)인 것만 둘레 배경값을 번져 채워 지운다. 두꺼운 원단과 틀 안쪽은 건드리지 않는다.
+
 외부 의존성 없이 Pillow만 쓴다. 덩어리는 행마다 흰색이 아닌 구간(run)을 찾아 위아래 행의
 구간을 이어 붙여 만든다.
 """
@@ -53,6 +57,17 @@ GUIDE_LINE_FRACTION = 0.0005   # 틀의 선 덩어리 중 이 비율 이상인 �
 FRINGE = 2                 # 지운 덩어리 둘레의 옅은 안티앨리어싱(흰색에 가까운 픽셀)도 이 거리까지 지운다
 RING = 4                   # 배경색을 재는 띠의 폭 (지운 자리 바로 바깥)
 
+# 본체에 붙은 가는 지시선 지우기 (erase_thin_lines)
+THIN_KERNEL = 7            # 열기 커널 (홀수). 이보다 좁은 선(1~THIN_KERNEL-1픽셀)은 열기에서 사라진다
+THIN_LINE_MARGIN = 60      # 배경 밝기보다 이만큼 넘게 어두워야 선 후보 (원단 가장자리의 옅은 그림자·박음질을 거른다)
+THIN_MIN_LENGTH = 20       # 가는 덩어리의 가로·세로 중 긴 쪽이 이 픽셀 이상이어야 선으로 본다
+THIN_STRAIGHT = 0.15       # 곧은 선: bbox의 짧은 변이 (긴 변 x 이 비율 + 3) 이하여야 한다 (들쭉날쭉한 원단 가장자리를 거른다)
+THIN_NEIGHBOR = 4          # 선 둘레 이 폭의 띠를 보고,
+THIN_MAX_NEIGHBOR_FRACTION = 0.5   # 그 띠에서 흰색이 아닌 픽셀이 이 비율을 넘으면 본체 가장자리의 자국이라 지우지 않는다
+THIN_DIFFUSE = 20          # 지운 자리를 둘레 배경값으로 번져 채우는 횟수
+THIN_FAR = 24              # 틀 실루엣에서 이만큼 넘게 떨어진 픽셀이
+THIN_MIN_FAR_FRACTION = 0.5   # 선 덩어리의 이 비율 이상이어야 라벨 지시선으로 본다 (외곽선 바로 옆 자국과 구별)
+
 WHITE = (255, 255, 255)
 _RUN = re.compile(rb"[^\x00]+")
 
@@ -66,12 +81,22 @@ class GuideOutlineError(ValueError):
 @dataclass
 class CleanupResult:
     cleaned: Image.Image
-    removed: list[dict] = field(default_factory=list)   # 덩어리별 bbox, area, mean_color, fill_color
+    # 덩어리별 kind("blob": 떨어진 덩어리, "thin_line": 본체에 붙은 가는 선), bbox, area, mean_color, fill_color
+    removed: list[dict] = field(default_factory=list)
 
 
 def clean_background(image: Image.Image, guide: Image.Image) -> CleanupResult:
     """guide는 이 결과를 만들 때 보낸 틀 이미지다. 틀 안쪽과 그 둘레는 지우지 않는다."""
     rgb = _flatten(image)
+    detached = _erase_detached_blobs(rgb, guide)
+    if detached is None:   # 패턴 본체가 없으면 지울 배경도 없다
+        return CleanupResult(rgb.copy(), [])
+    cleaned, lines = erase_thin_lines(detached.cleaned, guide)
+    return CleanupResult(cleaned, detached.removed + lines)
+
+
+def _erase_detached_blobs(rgb: Image.Image, guide: Image.Image) -> CleanupResult | None:
+    """본체와 떨어진 라벨 덩어리를 지운다. 패턴 본체가 없으면 None."""
     width, height = rgb.size
     r, g, b = rgb.split()
     lowest = ImageChops.darker(r, ImageChops.darker(g, b))
@@ -82,7 +107,7 @@ def clean_background(image: Image.Image, guide: Image.Image) -> CleanupResult:
     blobs = _components(non_white)
     body = [runs for runs in blobs if _area(runs) >= max_area]
     if not body:
-        return CleanupResult(rgb.copy(), [])
+        return None
 
     silhouette = template_silhouette(guide, (width, height))
     on_template = silhouette.tobytes()
@@ -120,6 +145,7 @@ def clean_background(image: Image.Image, guide: Image.Image) -> CleanupResult:
         mean = tuple(round(total / area) for total in totals)
         removed_blobs.append(runs)
         removed.append({
+            "kind": "blob",
             "bbox": (min(a for _, a, _ in runs), min(y for y, _, _ in runs),
                      max(z for _, _, z in runs), max(y for y, _, _ in runs) + 1),
             "area": area,
@@ -153,12 +179,95 @@ def clean_background(image: Image.Image, guide: Image.Image) -> CleanupResult:
         local = cleaned.crop(box)
         cleaned.paste(Image.composite(Image.new("RGB", local.size, fill), local, erase), box[:2])
 
-    # 확인: 크기는 같고, 바뀐 픽셀은 모두 본체 밖이고 틀 실루엣 밖이다.
+    # 확인: 크기는 같고, 바뀐 픽셀은 모두 본체 밖이고 틀 실루엣 밖이다 (본체에 붙은 선은 다음 단계가 지운다).
     assert cleaned.size == rgb.size
     changed = _changed_mask(cleaned, rgb)
     assert ImageChops.multiply(changed, body_mask).getbbox() is None, "배경 정리가 패턴 본체를 바꿨습니다"
     assert ImageChops.multiply(changed, silhouette).getbbox() is None, "배경 정리가 틀 안쪽을 바꿨습니다"
     return CleanupResult(cleaned, removed)
+
+
+def erase_thin_lines(image: Image.Image, guide: Image.Image, *, kernel: int = THIN_KERNEL,
+                     line_margin: int = THIN_LINE_MARGIN,
+                     min_length: int = THIN_MIN_LENGTH) -> tuple[Image.Image, list[dict]]:
+    """(지운 결과, 지운 선 덩어리들의 기록). 바뀐 픽셀은 모두 실루엣 밖이고 열기에서 살아남은 두꺼운 부분 밖이다.
+
+    기록은 덩어리 기록(clean_background의 removed)과 같은 모양이고 kind가 "thin_line"이다.
+    """
+    rgb = _flatten(image)
+    width, height = rgb.size
+    r, g, b = rgb.split()
+    lowest = ImageChops.darker(r, ImageChops.darker(g, b))
+    level = min(WHITE_LEVEL, _border_median(lowest) - line_margin)
+    dark = lowest.point(lambda v: 255 if v < level else 0)
+    loose = lowest.point(lambda v: 255 if v < min(WHITE_LEVEL, _border_median(lowest) - BACKGROUND_MARGIN) else 0)
+    thick = dark.filter(ImageFilter.MinFilter(kernel)).filter(ImageFilter.MaxFilter(kernel))
+    silhouette = template_silhouette(guide, (width, height))
+    chroma = ImageChops.subtract(ImageChops.lighter(r, ImageChops.lighter(g, b)), lowest)
+    grey = chroma.point(lambda v: 0 if v > MAX_CHROMA else 255)
+    thin = ImageChops.multiply(ImageChops.multiply(ImageChops.subtract(dark, thick), grey),
+                               ImageChops.invert(silhouette))
+
+    far_mask = ImageChops.invert(_dilate_coarse(silhouette, THIN_FAR))
+    lines = []
+    for runs in _components(thin):
+        x0, x1 = min(a for _, a, _ in runs), max(z for _, _, z in runs)
+        y0, y1 = min(y for y, _, _ in runs), max(y for y, _, _ in runs) + 1
+        length = max(x1 - x0, y1 - y0)
+        if length < min_length:
+            continue
+        # 둘레 띠에서 (선 자신을 뺀) 흰색이 아닌 픽셀의 비율: 허공에 놓인 선은 낮고, 본체 가장자리의 자국은 높다.
+        box = (max(x0 - THIN_NEIGHBOR - 1, 0), max(y0 - THIN_NEIGHBOR - 1, 0),
+               min(x1 + THIN_NEIGHBOR + 1, width), min(y1 + THIN_NEIGHBOR + 1, height))
+        own = _mask((width, height), runs).crop(box)
+        band = ImageChops.subtract(own.filter(ImageFilter.MaxFilter(2 * THIN_NEIGHBOR + 1)), own)
+        band_count = band.histogram()[255]
+        dark_count = ImageChops.multiply(band, loose.crop(box)).histogram()[255]
+        neighbor = dark_count / band_count if band_count else 0.0
+        far_count = ImageChops.multiply(own, far_mask.crop(box)).histogram()[255]
+        straight_ok = min(x1 - x0, y1 - y0) <= THIN_STRAIGHT * length + 3
+        if neighbor <= THIN_MAX_NEIGHBOR_FRACTION and far_count >= THIN_MIN_FAR_FRACTION * _area(runs) and straight_ok:
+            lines.append((runs, (x0, y0, x1, y1)))
+    if not lines:
+        return rgb.copy(), []
+
+    lines_mask = _mask((width, height), (run for runs, _ in lines for run in runs))
+    # 둘레의 옅은 안티앨리어싱도 지우되, 본체(두꺼운 부분)와 틀 안쪽은 칠하지 않는다.
+    allowed = ImageChops.multiply(ImageChops.invert(thick), ImageChops.invert(silhouette))
+    # 배경색 표본: 어둡지 않은 픽셀 중 지운 자리와 그 둘레, 틀 근처를 뺀 것.
+    not_sample = ImageChops.lighter(ImageChops.lighter(dark, silhouette),
+                                    lines_mask.filter(ImageFilter.MaxFilter(2 * FRINGE + 1)))
+    cleaned = rgb.copy()
+    removed = []
+    pad = FRINGE + RING + 1
+    for runs, (x0, y0, x1, y1) in lines:
+        box = (max(x0 - pad, 0), max(y0 - pad, 0), min(x1 + pad, width), min(y1 + pad, height))
+        own = _mask((width, height), runs).crop(box)
+        erase = ImageChops.multiply(own.filter(ImageFilter.MaxFilter(2 * FRINGE + 1)), allowed.crop(box))
+        known = ImageChops.invert(ImageChops.lighter(not_sample.crop(box), erase))   # 배경색을 믿을 수 있는 픽셀
+        ring = ImageChops.multiply(own.filter(ImageFilter.MaxFilter(2 * (FRINGE + RING) + 1)), known)
+        if ring.getbbox() is None:
+            fill = WHITE
+        else:
+            fill = tuple(round(v) for v in ImageStat.Stat(rgb.crop(box), ring).median)
+        removed.append({
+            "kind": "thin_line",
+            "bbox": (x0, y0, x1, y1),
+            "area": _area(runs),
+            "mean_color": tuple(round(v) for v in ImageStat.Stat(rgb.crop(box), own).mean),
+            "fill_color": fill,
+        })
+        # 지운 자리는 둘레 배경값을 번져 채운다 (긴 선이 그림자 위를 지나도 이음매가 보이지 않게).
+        work = Image.composite(rgb.crop(box), Image.new("RGB", own.size, fill), known)
+        for _ in range(THIN_DIFFUSE):
+            work = Image.composite(work.filter(ImageFilter.BoxBlur(2)), work, erase)
+        local = cleaned.crop(box)
+        cleaned.paste(Image.composite(work, local, erase), box[:2])
+
+    changed = _changed_mask(cleaned, rgb)
+    assert ImageChops.multiply(changed, silhouette).getbbox() is None, "가는 선 지우기가 틀 안쪽을 바꿨습니다"
+    assert ImageChops.multiply(changed, thick).getbbox() is None, "가는 선 지우기가 두꺼운 부분을 바꿨습니다"
+    return cleaned, removed
 
 
 def template_silhouette(guide: Image.Image, size: tuple[int, int]) -> Image.Image:

@@ -7,7 +7,9 @@ import unittest
 
 from PIL import Image, ImageChops, ImageDraw
 
-from services.color_pattern_direct.background_cleanup import clean_background, template_silhouette
+from services.color_pattern_direct.background_cleanup import (
+    clean_background, erase_thin_lines, template_silhouette,
+)
 
 WHITE = (255, 255, 255)
 BODY = (100, 150, 300, 450)         # 패턴 본체 (파란 사각형)
@@ -73,6 +75,7 @@ class CleanBackgroundTest(unittest.TestCase):
         self.assertTrue(198 <= boxes[1][1] and boxes[1][3] <= 203, boxes[1])
         glyph = min(self.result.removed, key=lambda blob: blob["bbox"])
         self.assertEqual(glyph["area"], 15 * 21)
+        self.assertEqual({blob["kind"] for blob in self.result.removed}, {"blob"})
         self.assertEqual(tuple(glyph["mean_color"]), (0, 0, 0))
 
     def test_coloured_big_and_attached_blobs_are_left_alone(self):
@@ -195,6 +198,53 @@ class SilhouetteEdgeTest(unittest.TestCase):
         result = clean_background(before, frame)
         self.assertFalse(changed(before, result.cleaned, (316, 200, 318, 205)))
         self.assertEqual([tuple(b["bbox"]) for b in result.removed], [(20, 20, 35, 41)])
+
+
+class ThinLineTest(unittest.TestCase):
+    """본체에 붙은 가는 지시선은 지우되, 틀 밖으로 삐져나온 두꺼운 원단은 남긴다."""
+
+    LINE = (301, 299, 380, 300)          # 본체 오른쪽 가장자리에 붙은 2픽셀 회색 선
+    OVERFLOW = (290, 350, 340, 380)      # 틀 밖으로 40픽셀 삐져나온 두꺼운 원단 (30픽셀 높이)
+
+    def canvas(self, with_line=True) -> Image.Image:
+        im = Image.new("RGB", (400, 600), WHITE)
+        draw = ImageDraw.Draw(im)
+        draw.rectangle(BODY, fill=(40, 80, 200))
+        draw.rectangle(self.OVERFLOW, fill=(40, 80, 200))
+        if with_line:
+            draw.rectangle(self.LINE, fill=(120, 120, 120))
+        return im
+
+    def guide(self) -> Image.Image:
+        im = Image.new("RGB", (400, 600), WHITE)
+        ImageDraw.Draw(im).rectangle(BODY, outline=(0, 0, 0), width=3)
+        return im
+
+    def test_line_touching_the_pattern_is_erased_but_body_and_thick_overflow_stay(self):
+        before = self.canvas()
+        after, removed = erase_thin_lines(before, self.guide())
+        line = self.LINE
+        self.assertEqual(after.crop((line[0], line[1] - 3, line[2] + 1, line[3] + 4)).convert("L").getextrema(),
+                         (255, 255))
+        self.assertFalse(changed(before, after, BODY))
+        self.assertFalse(changed(before, after, self.OVERFLOW))
+        self.assertEqual(len(removed), 1)
+        self.assertEqual(removed[0]["kind"], "thin_line")
+
+    def test_nothing_changes_without_a_line(self):
+        before = self.canvas(with_line=False)
+        after, removed = erase_thin_lines(before, self.guide())
+        self.assertFalse(changed(before, after, (0, 0, 400, 600)))
+        self.assertEqual(removed, [])
+
+    def test_clean_background_erases_the_attached_line_and_records_it(self):
+        before = self.canvas()
+        result = clean_background(before, self.guide())
+        self.assertEqual(result.cleaned.crop((self.LINE[0] + 30, 296, self.LINE[2] + 1, 304)).convert("L").getextrema(),
+                         (255, 255))
+        self.assertFalse(changed(before, result.cleaned, BODY))
+        self.assertEqual([blob["kind"] for blob in result.removed], ["thin_line"])
+        self.assertEqual(tuple(result.removed[0]["fill_color"]), WHITE)
 
 
 class InputHandlingTest(unittest.TestCase):

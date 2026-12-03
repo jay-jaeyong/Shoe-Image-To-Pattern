@@ -138,6 +138,23 @@ class RunOutputTest(unittest.TestCase):
         self.assertIn("## 모델 응답", text)
         self.assertNotIn("Gemini 응답", text)
 
+    def test_chat_history_tolerates_a_turn_without_parts_or_role(self):
+        """실제 Gemini 히스토리에는 parts가 None인 턴이 있다. 이미지를 저장한 뒤 여기서 멈추면 안 된다."""
+        import json
+        from types import SimpleNamespace
+        out = engine.RunOutput(self.tmp, "run4")
+        out.save_final(text="", generated_images=[], chat_history=[
+            SimpleNamespace(role="user", parts=[SimpleNamespace(text="안녕", inline_data=None)]),
+            SimpleNamespace(role="model", parts=None),
+            SimpleNamespace(parts=[]),
+        ])
+        saved = json.loads((self.tmp / "run4" / "chat_history.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved, [
+            {"role": "user", "parts": [{"type": "text", "content": "안녕"}]},
+            {"role": "model", "parts": []},
+            {"role": None, "parts": []},
+        ])
+
     def test_run_dir_is_not_created_until_a_save(self):
         engine.RunOutput(self.tmp, "run2")
         self.assertFalse((self.tmp / "run2").exists())

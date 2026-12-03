@@ -595,7 +595,7 @@ class RunOutput:
         serialized = []
         for turn in history:
             parts_data = []
-            for part in turn.parts:
+            for part in getattr(turn, "parts", None) or []:   # 실제 히스토리에는 parts가 None인 턴이 있다
                 if getattr(part, "text", None):
                     parts_data.append({"type": "text", "content": part.text})
                 elif getattr(part, "inline_data", None):
@@ -605,7 +605,7 @@ class RunOutput:
                     })
                 else:
                     parts_data.append({"type": "unknown", "content": str(part)})
-            serialized.append({"role": turn.role, "parts": parts_data})
+            serialized.append({"role": getattr(turn, "role", None), "parts": parts_data})
         return serialized
 
     @staticmethod

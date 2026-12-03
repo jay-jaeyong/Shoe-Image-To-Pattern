@@ -149,6 +149,7 @@ outputs/
 ├── 나이키_탄준/
 │   ├── color_pattern_direct/
 │   │   ├── step_1_direct_unfold.md                  # 보낸 프롬프트와 응답 텍스트
+│   │   ├── step_1_direct_unfold_attempts.json       # 시도별 종료 사유·이미지 수·토큰·시간·응답 앞부분
 │   │   ├── step_1_direct_unfold_raw_01.png          # 배경 정리 전 생성 원본
 │   │   └── step_1_direct_unfold_generated_01.png    # ★ 컬러 패턴 (배경 정리 후, 스케치 입력)
 │   ├── sketch_pattern/
@@ -168,7 +169,8 @@ outputs/
 모델이 틀의 라벨 글자("절개면", "바깥쪽 측면(lateral)" 등)나 회색 지시선을 결과 배경에 남기는 일이
 있습니다. 생성 이미지에서 배경보다 어두운 연결 덩어리 가운데 **틀 밖에 있고, 캔버스 면적의 0.5% 미만이고,
 패턴 본체와 떨어져 있고(본체 바깥 배경에 있고 본체에서 32픽셀 넘게 뻗어 나감), 무채색이고 어두운 것**만
-지웁니다(`services/color_pattern_direct/background_cleanup.py`).
+지웁니다(`services/color_pattern_direct/background_cleanup.py`). 그다음 패턴 본체에 붙은 가는 지시선도
+지웁니다. 틀 밖에서 길고 곧게 뻗은 무채색 가는 선(7x7 열기에서 사라지는 픽셀)만 대상이고, 두꺼운 원단은 건드리지 않습니다.
 - **틀 밖:** 이번 생성에 보낸 틀의 외곽선 안쪽을 결과 크기로 늘려, 거기에 닿거나 그 둘레 3% 여백 안에만
   있는 덩어리는 지우지 않습니다. 흰 원단은 배경과 구별되지 않아 그 위의 로고·무늬가 떨어진 덩어리처럼
   보이기 때문입니다.
@@ -247,6 +249,9 @@ uv run python scripts/run_service.py sketch_pattern --input inputs/color_pattern
 
 `color_pattern_direct`는 Gemini(`gemini-nano-banana-2.1`)만 씁니다. 설정은 2K, 2:3, thinking high,
 temperature 0, 출력 토큰 한도 16384이고, 이미지 없는 응답은 새 세션으로 최대 2회 다시 요청합니다.
+일부 신발은 생각이 끝없이 이어져 한도를 모두 쓰고 이미지 없이 끝납니다(temperature 0이라 매번 같습니다).
+한도를 모델 최대값 32768로 올려도 생각이 그만큼 더 길어질 뿐이라 16384로 둡니다. 이런 신발은 대체 경로
+없이 실패하고, 오류 메시지와 `step_1_direct_unfold_attempts.json`에 종료 사유(`MAX_TOKENS`)가 남습니다.
 OpenAI(`gpt-image-2.6-sunburst`)는 운영 실행에서 빠졌고, 실험 재현용 코드(`services/openai_images.py`,
 `color_pattern_direct.service.generate(provider="openai")`)로만 남아 있습니다.
 
