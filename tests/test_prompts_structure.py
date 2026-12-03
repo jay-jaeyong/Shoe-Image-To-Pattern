@@ -55,6 +55,8 @@ class NoBrandSpecificWordsTest(unittest.TestCase):
         self.assertGreaterEqual(len(prompts), 6)
         for name in ("V2_BASE_PROMPT", "V2_TOELABEL_PROMPT"):   # 실험 5 프롬프트도 검사 대상이다
             self.assertIn(f"scripts.experiments.direct_color_pattern.prompt_variants.{name}", prompts)
+        # 운영 바로 생성 프롬프트(R5)도 검사 대상이다
+        self.assertIn("services.color_pattern_direct.prompts.DIRECT_UNFOLD_PROMPT", prompts)
         for name, text in prompts.items():
             lowered = text.lower()
             for word in FORBIDDEN:

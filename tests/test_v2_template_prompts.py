@@ -1,6 +1,6 @@
 """실험 4(v2_template) 프롬프트 변형 테스트 (R56, R57, D13).
 
-원본 DIRECT_UNFOLD_PROMPT와 다른 항목은 아래 목록뿐이어야 한다. 기대값은 원본 항목에서
+원본 BASE_DIRECT_PROMPT와 다른 항목은 아래 목록뿐이어야 한다. 기대값은 원본 항목에서
 문장을 직접 고쳐 만든다.
 """
 
@@ -8,15 +8,14 @@ import json
 import unittest
 
 from scripts.experiments.direct_color_pattern import prompt_variants as variants
-from services.color_pattern_direct.prompts import DIRECT_UNFOLD_PROMPT
 
-BASE = json.loads(DIRECT_UNFOLD_PROMPT)
+BASE = json.loads(variants.BASE_DIRECT_PROMPT)
 EYESTAY = "아일릿 스테이(Eyestay)"
 LAT, MED = "'바깥쪽 측면(lateral)'이라고 적힌 반쪽", "'안쪽 측면(medial)'이라고 적힌 반쪽"
 
 
 def expected_common() -> dict:
-    d = json.loads(DIRECT_UNFOLD_PROMPT)
+    d = json.loads(variants.BASE_DIRECT_PROMPT)
     # top 사진
     d["input"][0] = ("앞쪽 네 사진: '바깥쪽 측면(lateral)', '안쪽 측면(medial)', '뒤쪽에서 본 모습(heel)', "
                      "'위에서 본 모습(top)' 실물 사진이 이번 요청에 들어와 있어. 네 사진을 직접 보고 부품 형태와 무늬를 대조해")

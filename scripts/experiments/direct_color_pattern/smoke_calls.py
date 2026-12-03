@@ -23,10 +23,10 @@ from PIL import Image  # noqa: E402
 
 from config.api_config import get_api_key  # noqa: E402
 from config.gemini import SAFETY_SETTINGS  # noqa: E402
-from scripts._common import DEFAULT_GUIDE, describe_error  # noqa: E402
+from scripts._common import describe_error  # noqa: E402
 
 SHOE = ROOT / "inputs/photos/asics_gel_kayano_14"
-GUIDE = ROOT / DEFAULT_GUIDE
+GUIDE = ROOT / "inputs/guides/guideline_2x3.png"   # 시험 호출 당시의 틀
 
 
 class SmokeCheckFailed(Exception):

@@ -8,6 +8,8 @@ from datetime import datetime
 from pathlib import Path
 
 from services.color_pattern import service as color_pattern
+from services.color_pattern.photo_input import MissingViewsError
+from services.color_pattern_direct.background_cleanup import GuideOutlineError
 from services.color_pattern_direct import service as color_pattern_direct
 from services.sketch_pattern import service as sketch_pattern
 from utils.logging_utils import StepFilter
@@ -18,7 +20,19 @@ SERVICES = {
     "sketch_pattern": sketch_pattern,
 }
 
-DEFAULT_GUIDE = Path("inputs/guides/guideline_2x3.png")
+# 운영 기본 틀. scripts/make_guideline_v2.py가 만들고 Git에는 넣지 않는다.
+DEFAULT_GUIDE = Path("inputs/guides/guideline_v2_2x3.png")
+# 두 단계 color_pattern의 기본 틀. 그 프롬프트는 lateral을 왼쪽 반쪽에 두는 이 틀을 전제로 한다.
+TWO_STEP_GUIDE = Path("inputs/guides/guideline_2x3.png")
+
+
+# 로컬 입력 문제나 정해진 안내만 담는 오류. 키나 요청 내용을 담지 않으므로 CLI가 메시지를 그대로 보여 준다.
+SAFE_ERRORS = (MissingViewsError, GuideOutlineError, color_pattern_direct.NoImageError)
+
+
+def missing_guide_message(guide: Path) -> str:
+    return (f"가이드라인 파일이 없습니다: {guide}\n"
+            f"  uv run python scripts/make_guideline_v2.py로 기본 틀을 만들거나 --guide로 경로를 지정하세요.")
 
 
 def describe_error(exc: Exception) -> str:

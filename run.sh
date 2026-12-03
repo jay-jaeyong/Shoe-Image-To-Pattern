@@ -64,11 +64,14 @@ fi
 # ── 3. 입력 확인 ─────────────────────────────────────────────────────────────
 # --input은 scripts/run_all.py의 필수 인자입니다. 여기서 먼저 안내합니다.
 has_input=0
+has_guide=0
 for arg in "$@"; do
     case "$arg" in
         --input|--input=*)
             has_input=1
-            break
+            ;;
+        --guide|--guide=*)
+            has_guide=1
             ;;
     esac
 done
@@ -79,9 +82,13 @@ if [ "$has_input" -eq 0 ]; then
     exit 1
 fi
 
-if [ ! -f "inputs/guides/guideline_2x3.png" ]; then
-    echo "[run.sh] inputs/guides/ 아래에서 기본 가이드라인을 찾지 못했습니다."
-    echo "         --guide로 다른 경로를 지정하거나 파일을 그 자리에 넣어주세요."
+# --guide를 주지 않았을 때만 기본 틀이 있어야 합니다.
+if [ "$has_guide" -eq 0 ] && [ ! -f "inputs/guides/guideline_v2_2x3.png" ]; then
+    echo "[run.sh] 기본 가이드라인 inputs/guides/guideline_v2_2x3.png를 찾지 못했습니다."
+    echo "         inputs/guides/guideline_v2.jpg를 두고 아래 명령으로 만들거나, --guide로 다른 경로를 지정하세요."
+    echo "         uv run python scripts/make_guideline_v2.py"
+    echo "         같은 픽셀의 틀은 macOS의 AppleSDGothicNeo 글꼴로만 만들어집니다. 다른 시스템에서는"
+    echo "         macOS에서 만든 PNG를 inputs/guides/에 복사해 두세요."
     exit 1
 fi
 
@@ -90,5 +97,5 @@ fi
 echo "[run.sh] 환경 준비 중..."
 uv sync --quiet
 
-echo "[run.sh] 파이프라인 실행"
+echo "[run.sh] 파이프라인 실행 (color_pattern_direct → sketch_pattern)"
 exec uv run python scripts/run_all.py "$@"

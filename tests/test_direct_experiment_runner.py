@@ -228,11 +228,10 @@ class HeelToeRunnerTest(unittest.TestCase):
 
     def test_each_condition_hashes_the_prompt_it_sends(self):
         from scripts.experiments.direct_color_pattern import prompt_variants
-        from services.color_pattern_direct.prompts import DIRECT_UNFOLD_PROMPT
         import hashlib
         expected = {"heel_strict": prompt_variants.HEEL_STRICT_PROMPT,
                     "toe_stop": prompt_variants.TOE_STOP_PROMPT,
-                    "direct_google": DIRECT_UNFOLD_PROMPT}
+                    "direct_google": prompt_variants.BASE_DIRECT_PROMPT}
         self.assertEqual(runner.GOOGLE_DIRECT_PROMPTS, expected)
         runner.run_experiment(self.photos, self.guide, self.out, FakeServices(),
                               conditions=("heel_strict", "toe_stop"), shoes=runner.SHOES[:1], runs=1)
@@ -549,6 +548,16 @@ class MainTest(unittest.TestCase):
         for part in ("RuntimeError", "401", "req_9"):
             self.assertIn(part, buf.getvalue())
         self.assertNotIn("sk-secret", buf.getvalue())
+
+    def test_default_guide_stays_the_frame_the_earlier_experiments_used(self):
+        """운영 기본 틀이 v2로 바뀌어도 실험 1~3의 기본 틀은 그대로다."""
+        from unittest.mock import patch
+        seen = []
+        with patch.object(runner, "run_experiment", lambda photos, guide, *a, **k: seen.append(guide) or []), \
+             patch.object(runner, "setup_logging", lambda *a, **k: None):
+            runner.main(["--experiment", "heel_toe"])
+        self.assertEqual(seen, [Path("inputs/guides/guideline_2x3.png")])
+
 
 if __name__ == "__main__":
     unittest.main()

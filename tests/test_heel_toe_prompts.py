@@ -4,9 +4,8 @@ import json
 import unittest
 
 from scripts.experiments.direct_color_pattern import prompt_variants as variants
-from services.color_pattern_direct.prompts import DIRECT_UNFOLD_PROMPT
 
-BASE = json.loads(DIRECT_UNFOLD_PROMPT)
+BASE = json.loads(variants.BASE_DIRECT_PROMPT)
 
 
 def changed_items(prompt: str) -> dict:
@@ -49,6 +48,29 @@ class ToeStopTest(unittest.TestCase):
         expected.insert(anchor + 1, "***앞코 절개는 가이드라인의 V자 틈이 끝나는 자리에서 멈춰. "
                                     "그보다 위로 올라가 vamp나 lace cage를 가르면 실패야***")
         self.assertEqual(new["fit_rule"], expected)
+
+
+# 운영 프롬프트를 v2로 바꾸기 전(2026-12-03)의 실험 프롬프트 SHA-256. 실험 3·4·5 조건은 실험 기록
+# (runs.jsonl)의 prompt 해시와도 같다. 운영 프롬프트가 바뀌어도 실험 재현이 깨지지 않아야 한다 (D1).
+FROZEN_SHA256 = {
+    "BASE_DIRECT_PROMPT": "ed14b882b0870fbda023a754fe35b2a5d8797a6ee56b5d2a873a8a6a3965728b",
+    "HEEL_HALVES_PROMPT": "d16a8e2714b82704ef2796d9ef32e363732c2314faf1bbd51d7a5724052879b4",
+    "HEEL_HALVES_TOP_PROMPT": "08a891b302128c62ce15798be1d716a2cf33112827f44ffdabacea8ad4faae2f",
+    "HEEL_STRICT_PROMPT": "dcfc8ab977cb0203ef25950e5fc2e5a4ce55428579ec1c3d20a06279f487d723",
+    "MIRROR_TOP_PROMPT": "8338bb4f3a435415cdb6418325a5f7505a78ddaf66130bb304954f466d260df9",
+    "TOE_STOP_PROMPT": "3f56a4dd9fadec841872d9c00cc58d20e46ef6951726a3158f0d8369eb993311",
+    "V2_BASE_PROMPT": "34cacf9bbc74cdcc5e19bfdabc69851d3384b724d46ae4ed8685b27f211caf3c",
+    "V2_TOELABEL_PROMPT": "e399d47a974946f7c2e5c24312389d806292e9e0b72f02883f83cb76b5617c1a",
+    "V2_TOP_PROMPT": "1f01926077e5cd28aa1d9c4389de677ac3655127ce530a2827b1ec7800c3626d",
+}
+
+
+class ExperimentPromptsAreFrozenTest(unittest.TestCase):
+    def test_every_experiment_prompt_is_byte_identical_to_the_one_that_was_run(self):
+        import hashlib
+        for name, digest in FROZEN_SHA256.items():
+            text = getattr(variants, name)
+            self.assertEqual(hashlib.sha256(text.encode("utf-8")).hexdigest(), digest, name)
 
 
 class ReplaceOnceTest(unittest.TestCase):

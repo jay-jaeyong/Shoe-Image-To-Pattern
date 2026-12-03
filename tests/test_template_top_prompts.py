@@ -4,9 +4,8 @@ import json
 import unittest
 
 from scripts.experiments.direct_color_pattern import prompt_variants as variants
-from services.color_pattern_direct.prompts import DIRECT_UNFOLD_PROMPT
 
-BASE = json.loads(DIRECT_UNFOLD_PROMPT)
+BASE = json.loads(variants.BASE_DIRECT_PROMPT)
 HEEL_HALVES = ("뒤쪽(heel) 사진은 미리 반으로 잘라 두 장으로 줬어. '바깥쪽(lateral) 절반'은 왼쪽 반쪽(바깥쪽 측면)의 "
                "절개면에, '안쪽(medial) 절반'은 오른쪽 반쪽(안쪽 측면)의 절개면에 놓아. 사진의 잘린 변이 절개면이야")
 INPUT_0 = ("앞쪽 사진들: '바깥쪽 측면(lateral)', '안쪽 측면(medial)' 실물 사진과, '뒤쪽에서 본 모습(heel)'을 "
@@ -21,7 +20,7 @@ RECONSTRUCT_7 = ("**'뒤쪽에서 본 모습(heel)'의 두 반쪽에 안쪽면 �
 
 
 def expected_notop() -> dict:
-    d = json.loads(DIRECT_UNFOLD_PROMPT)
+    d = json.loads(variants.BASE_DIRECT_PROMPT)
     i = d["heel_rule"].index(BASE["heel_rule"][8])
     d["heel_rule"][i:i + 2] = [HEEL_HALVES]
     d["input"][0] = INPUT_0

@@ -55,7 +55,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
 from config.gemini import CHAT_CONFIG, IMAGE_CONFIG, THINKING_CONFIG  # noqa: E402
-from scripts._common import DEFAULT_GUIDE, describe_error, setup_logging  # noqa: E402
+from scripts._common import describe_error, setup_logging  # noqa: E402
 from services import engine, openai_images  # noqa: E402
 from services.color_pattern import photo_input, step_1_part_survey, step_2_pattern_unfold  # noqa: E402
 from services.color_pattern import service as color_pattern  # noqa: E402
@@ -63,11 +63,10 @@ from services.color_pattern.prompts import PATTERN_UNFOLD_PROMPT  # noqa: E402
 from services.color_pattern_direct import service as direct  # noqa: E402
 from scripts.experiments.direct_color_pattern import template_inputs  # noqa: E402
 from scripts.experiments.direct_color_pattern.prompt_variants import (  # noqa: E402
-    HEEL_HALVES_PROMPT, HEEL_HALVES_TOP_PROMPT, HEEL_STRICT_PROMPT, MIRROR_TOP_PROMPT, TOE_STOP_PROMPT,
+    BASE_DIRECT_PROMPT, HEEL_HALVES_PROMPT, HEEL_HALVES_TOP_PROMPT, HEEL_STRICT_PROMPT, MIRROR_TOP_PROMPT, TOE_STOP_PROMPT,
     V2_BASE_PROMPT, V2_TOELABEL_PROMPT, V2_TOP_PROMPT,
 )
 from services.color_pattern.schema import Survey  # noqa: E402
-from services.color_pattern_direct.prompts import DIRECT_UNFOLD_PROMPT  # noqa: E402
 from services.utils import images  # noqa: E402
 
 CONDITIONS = ("upgraded", "direct_google", "direct_openai")
@@ -136,11 +135,13 @@ EXPERIMENTS = {
 }
 # Gemini 바로 생성 조건마다 보내는 프롬프트.
 GOOGLE_DIRECT_PROMPTS = {
-    "direct_google": DIRECT_UNFOLD_PROMPT,
+    "direct_google": BASE_DIRECT_PROMPT,
     "heel_strict": HEEL_STRICT_PROMPT,
     "toe_stop": TOE_STOP_PROMPT,
 }
 PHOTOS_ROOT = Path("inputs/photos")
+# 실험 1~3의 기본 틀. 운영 기본 틀(scripts/_common.DEFAULT_GUIDE)이 v2로 바뀌어도 그대로다.
+EXPERIMENT_GUIDE = Path("inputs/guides/guideline_2x3.png")
 
 GEMINI_SETTINGS = {
     "image_size": IMAGE_CONFIG.image_size,
@@ -188,7 +189,7 @@ class RealServices:
         if condition in GOOGLE_DIRECT_PROMPTS:
             return direct.generate(photos, guide_path, "google",
                                    prompt=GOOGLE_DIRECT_PROMPTS[condition])
-        return direct.generate(photos, guide_path, "openai")
+        return direct.generate(photos, guide_path, "openai", prompt=BASE_DIRECT_PROMPT)
 
 
 def _sha(data: bytes) -> str:
@@ -217,7 +218,7 @@ def _describe(condition: str, photos, guide_path: Path, survey_text: str | None)
         model, settings, prompt = direct.MODEL, GEMINI_SETTINGS, GOOGLE_DIRECT_PROMPTS[condition]
     else:
         model, settings = openai_images.MODEL, OPENAI_SETTINGS
-        prompt = direct.prompt_for("openai", photos)
+        prompt = direct.prompt_for("openai", photos, BASE_DIRECT_PROMPT)
 
     hashes = {_view_name(label): _sha(Path(path).read_bytes()) for label, path in sent}
     hashes["guide"] = _sha(Path(guide_path).read_bytes())
@@ -403,7 +404,7 @@ def main(argv: list[str] | None = None) -> int:
                         choices=CONDITIONS + HEEL_TOE_CONDITIONS + TEMPLATE_TOP_CONDITIONS + V2_CONDITIONS
                         + TOE_LABEL_CONDITIONS,
                         help="기본값은 실험의 조건 전부")
-    parser.add_argument("--guide", default=str(DEFAULT_GUIDE))
+    parser.add_argument("--guide", default=str(EXPERIMENT_GUIDE))
     parser.add_argument("--rerun-empty", action="store_true",
                         help="재요청 뒤에도 이미지가 없던 회차를 다시 요청합니다")
     parser.add_argument("--copy-control", action="store_true",

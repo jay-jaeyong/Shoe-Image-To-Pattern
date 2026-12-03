@@ -18,9 +18,9 @@ class DefaultGuidePathTest(unittest.TestCase):
             f"기본 가이드라인을 찾을 수 없습니다: {DEFAULT_GUIDE}",
         )
 
-    def test_default_guide_is_the_two_by_three_frame_under_inputs_guides(self):
-        """2K·2:3 출력과 같은 비율의 틀이 기본이다. 원본 guideline.png는 덮어쓰지 않는다."""
-        self.assertEqual(DEFAULT_GUIDE, Path("inputs/guides/guideline_2x3.png"))
+    def test_default_guide_is_the_v2_two_by_three_frame_under_inputs_guides(self):
+        """2K·2:3 출력과 같은 비율의 v2 틀이 기본이다 (scripts/make_guideline_v2.py가 만든다)."""
+        self.assertEqual(DEFAULT_GUIDE, Path("inputs/guides/guideline_v2_2x3.png"))
 
 
 if __name__ == "__main__":

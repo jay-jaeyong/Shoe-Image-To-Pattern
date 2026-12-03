@@ -116,5 +116,26 @@ class BuildPartsTest(unittest.TestCase):
         self.assertEqual([p.tobytes() for p in direct if hasattr(p, "mode")],
                          [p.tobytes() for p in unfold if hasattr(p, "mode")])
 
+    def test_four_view_parts_are_side_heel_top_photos_then_guide_and_prompt(self):
+        """운영 바로 생성(R4): lateral, medial, heel, top 순서. front와 bottom은 보내지 않는다."""
+        for name in ("bottom.png", "top.png", "front.png", "heel.png"):
+            Image.new("RGB", (4, 4)).save(self.shoe / name)
+        parts = photo_input.build_four_view_parts(photo_input.resolve(self.shoe), self.guide, "PROMPT")
+        self.assertEqual([p for p in parts if isinstance(p, str)], [
+            "[바깥쪽 측면(lateral)]", "[안쪽 측면(medial)]", "[뒤쪽에서 본 모습(heel)]",
+            "[위에서 본 모습(top)]", photo_input.GUIDE_LABEL, "PROMPT",
+        ])
+        self.assertEqual(len(parts), 11)
+        self.assertEqual([hasattr(p, "mode") for p in parts], [False, True] * 5 + [False])
+
+    def test_four_view_parts_need_every_view_and_name_the_missing_ones(self):
+        Image.new("RGB", (4, 4)).save(self.shoe / "front.png")
+        with self.assertRaises(photo_input.MissingViewsError) as ctx:
+            photo_input.build_four_view_parts(photo_input.resolve(self.shoe), self.guide, "PROMPT")
+        self.assertIsInstance(ctx.exception, FileNotFoundError)
+        self.assertIn("heel, top", str(ctx.exception))
+        self.assertNotIn("front", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

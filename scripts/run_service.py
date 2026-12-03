@@ -1,7 +1,7 @@
 """서비스 하나를 실행한다.
 
     python scripts/run_service.py color_pattern  --input inputs/photos/adidas_ORKETRO
-    python scripts/run_service.py color_pattern_direct --input inputs/photos/adidas_ORKETRO --provider openai
+    python scripts/run_service.py color_pattern_direct --input inputs/photos/adidas_ORKETRO
     python scripts/run_service.py sketch_pattern --input inputs/color_patterns/a_color.png
 """
 
@@ -14,11 +14,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts._common import (  # noqa: E402
-    DEFAULT_GUIDE, SERVICES, derive_label, describe_error, run_labels, setup_logging,
+    DEFAULT_GUIDE, SAFE_ERRORS, SERVICES, TWO_STEP_GUIDE, derive_label, missing_guide_message, describe_error, run_labels, setup_logging,
     timestamp_label,
 )
 from services import engine  # noqa: E402
-from services.color_pattern_direct.service import PROVIDERS  # noqa: E402
 from services.utils import images  # noqa: E402
 
 
@@ -57,9 +56,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", default="outputs")
     parser.add_argument("--label", default=None)
     parser.add_argument("--repeat", type=int, default=1)
-    parser.add_argument("--guide", default=str(DEFAULT_GUIDE))
-    parser.add_argument("--provider", choices=PROVIDERS, default=None,
-                        help="color_pattern_direct의 이미지 모델 공급자 (기본 google)")
+    parser.add_argument("--guide", default=None,
+                        help=f"기본: color_pattern은 {TWO_STEP_GUIDE}, color_pattern_direct는 {DEFAULT_GUIDE}")
     parser.add_argument("--verbose", "-v", action="store_true")
     return parser
 
@@ -67,18 +65,31 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.provider is not None and args.service != "color_pattern_direct":
-        parser.error("--provider는 color_pattern_direct에만 쓸 수 있습니다.")
+    if args.guide is not None and not args.guide.strip():   # 생략은 None뿐이다
+        parser.error("--guide에 빈 값을 줄 수 없습니다. 생략하면 서비스별 기본 틀을 씁니다.")
     setup_logging(args.verbose)
+    if args.service != "sketch_pattern" and not _guide(args).is_file():
+        print(f"[run_service] 실패: {missing_guide_message(_guide(args))}", file=sys.stderr)
+        return 1
     try:
         return _run(args)
+    except SAFE_ERRORS as exc:   # 로컬 입력 문제·정해진 안내는 키를 담지 않으므로 그대로 보여 준다
+        print(f"[run_service] 실패: {exc}", file=sys.stderr)
+        return 1
     except Exception as exc:  # noqa: BLE001 - 원문 메시지·트레이스백은 키를 담을 수 있다
         print(f"[run_service] 실패: {describe_error(exc)}", file=sys.stderr)
         return 1
 
 
+def _guide(args) -> Path:
+    if args.guide is not None:
+        return Path(args.guide)
+    return TWO_STEP_GUIDE if args.service == "color_pattern" else DEFAULT_GUIDE
+
+
 def _run(args) -> int:
     module = SERVICES[args.service]
+    guide = _guide(args)
     source = Path(args.input)
     base = args.label or derive_label(source) or timestamp_label()
 
@@ -100,11 +111,8 @@ def _run(args) -> int:
         for label in run_labels(file_base, args.repeat):
             out = engine.RunOutput(Path(args.out), label)
             archive = engine.HistoryArchive()
-            if args.service == "color_pattern":
-                module.run(file_path, Path(args.guide), out, archive)
-            elif args.service == "color_pattern_direct":
-                module.run(file_path, Path(args.guide), out, provider=args.provider or "google",
-                           archive=archive)
+            if args.service in ("color_pattern", "color_pattern_direct"):
+                module.run(file_path, guide, out, archive)
             else:
                 module.run(file_path, out, archive)
             out.save_final(text="", generated_images=[], chat_history=archive.all())
