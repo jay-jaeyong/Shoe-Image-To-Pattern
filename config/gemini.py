@@ -18,15 +18,16 @@ from google.genai import types
 RESPONSE_MODALITIES = ["IMAGE"]
 
 # ─────────────────────────────────────────────
-# 출력 이미지 설정 (4K 해상도 + 세로 비율 고정)
+# 출력 이미지 설정 (2K 해상도 + 세로 비율 고정)
 # ─────────────────────────────────────────────
-# image_size: "512", "1K", "2K", "4K" 중 선택 가능
+# image_size: "512", "1K", "2K", "4K" 중 선택 가능.
+# gemini-nano-banana-2.1에서 2K·2:3은 1696x2528로 나온다 (1K 시험 호출: 848x1264).
 #
 # aspect_ratio를 비워두면 모델이 매 실행마다 비율을 새로 고릅니다. 가로로
 # 고르면 Toe가 아래·Heel이 위라는 방향 규칙이 깨지고 나비 모양으로 나옵니다.
 # 펼친 패턴은 세로로 긴 형태이므로 2:3으로 고정합니다.
 IMAGE_CONFIG = types.ImageConfig(
-    image_size="4K",
+    image_size="2K",
     aspect_ratio="2:3",
 )
 
@@ -57,8 +58,8 @@ SAFETY_SETTINGS = [
 # ─────────────────────────────────────────────
 # 채팅 세션 GenerateContentConfig
 # ─────────────────────────────────────────────
-# thinking_level은 gemini-3.1-flash-image에서만 받습니다. gemini-3-pro-image로
-# 되돌릴 때는 이 상수와 아래 두 군데의 thinking_config를 함께 지우세요.
+# gemini-nano-banana-2.1(이미지)과 gemini-4-hydrogen(텍스트) 모두 thinking_level
+# "HIGH"를 chats.create 세션으로 받는다 (2026-11-30 시험 호출로 확인).
 THINKING_CONFIG = types.ThinkingConfig(thinking_level="HIGH")
 
 CHAT_CONFIG = types.GenerateContentConfig(
