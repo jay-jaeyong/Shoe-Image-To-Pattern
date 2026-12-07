@@ -33,12 +33,23 @@ EXTERNAL_KEY_FILES: tuple[Path, ...] = (
 )
 
 
+# Gemini 키 파일 (파일 내용은 키 값만). .gitignore에 들어 있다.
+GEMINI_KEY_FILE = Path(__file__).parent / "APIkey"
+
+
 def _read_key_file(path: Path) -> str | None:
     try:
         txt = path.read_text(encoding="utf-8").strip()
         return txt if txt else None
     except (FileNotFoundError, NotADirectoryError, IsADirectoryError, PermissionError):
         return None
+
+
+def _checked(key: str, source) -> str:
+    """키에 공백·줄바꿈이나 보이지 않는 문자(NUL 등)가 있으면 거부한다. 메시지에는 출처만 남긴다."""
+    if any(ch.isspace() or not ch.isprintable() for ch in key):
+        raise EnvironmentError(f"API 키에 공백·줄바꿈이나 보이지 않는 문자가 들어 있습니다: {source}")
+    return key
 
 
 def get_api_key() -> str:
@@ -50,11 +61,11 @@ def get_api_key() -> str:
     반환값은 앞뒤 공백이 제거된 문자열입니다.
     """
     # 1) config/APIkey 파일 우선
-    cfg_file = Path(__file__).parent / "APIkey"
+    cfg_file = GEMINI_KEY_FILE
     key = _read_key_file(cfg_file)
     if key:
         logger.info("API 키 로드: %s", cfg_file)
-        return key
+        return _checked(key, cfg_file)
 
     # 2) 환경변수로 지정한 키 파일
     key_file_env = os.environ.get("GEMINI_API_KEY_FILE")
@@ -63,21 +74,21 @@ def get_api_key() -> str:
         key = _read_key_file(key_path)
         if key:
             logger.info("API 키 로드: %s (GEMINI_API_KEY_FILE)", key_path)
-            return key
+            return _checked(key, key_path)
         logger.warning("GEMINI_API_KEY_FILE 경로에서 키를 읽지 못했습니다: %s", key_path)
 
     # 3) 환경변수 (load_dotenv()로 .env도 여기에 반영됨)
     key = os.environ.get("GEMINI_API_KEY")
     if key and key.strip():
         logger.info("API 키 로드: 환경변수 GEMINI_API_KEY")
-        return key.strip()
+        return _checked(key.strip(), "GEMINI_API_KEY")
 
     # 4) 레포 밖 기본 키 파일
     for external in EXTERNAL_KEY_FILES:
         key = _read_key_file(external)
         if key:
             logger.info("API 키 로드: %s", external)
-            return key
+            return _checked(key, external)
 
     raise EnvironmentError(
         "Gemini API 키를 찾을 수 없습니다.\n"
@@ -87,4 +98,31 @@ def get_api_key() -> str:
         " 3) 환경변수로 설정: export GEMINI_API_KEY=your_key_here\n"
         " 4) 프로젝트 루트에 .env 파일 생성: GEMINI_API_KEY=your_key_here\n"
         f" 5) 기본 키 파일 위치: {', '.join(str(p) for p in EXTERNAL_KEY_FILES)}\n"
+    )
+
+
+# OpenAI 키 파일 (파일 내용은 키 값만). .gitignore에 들어 있다.
+OPENAI_KEY_FILE = Path(__file__).parent / "OpenAIkey"
+
+
+def get_openai_api_key() -> str:
+    """OpenAI API 키를 가져옵니다.
+
+    우선순위: `config/OpenAIkey` -> `OPENAI_API_KEY`(.env 포함)
+    """
+    key = _read_key_file(OPENAI_KEY_FILE)
+    if key:
+        logger.info("OpenAI 키 로드: %s", OPENAI_KEY_FILE)
+        return _checked(key, OPENAI_KEY_FILE)
+
+    key = os.environ.get("OPENAI_API_KEY")
+    if key and key.strip():
+        logger.info("OpenAI 키 로드: 환경변수 OPENAI_API_KEY")
+        return _checked(key.strip(), "OPENAI_API_KEY")
+
+    raise EnvironmentError(
+        "OpenAI API 키를 찾을 수 없습니다.\n"
+        "다음 중 하나로 설정하세요:\n"
+        " 1) 파일에 API 키 저장: config/OpenAIkey (파일 내용만 키 값)\n"
+        " 2) 환경변수로 설정: export OPENAI_API_KEY=your_key_here (.env도 읽음)\n"
     )

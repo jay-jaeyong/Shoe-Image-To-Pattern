@@ -224,8 +224,8 @@ class BuildResponseConfigWithSchemaTest(unittest.TestCase):
         self.assertEqual(config.image_config.image_size, "4K")
         self.assertIsNone(config.image_config.aspect_ratio)
 
-    def test_default_image_config_remains_four_k_two_by_three(self):
-        self.assertEqual(IMAGE_CONFIG.image_size, "4K")
+    def test_default_image_config_is_two_k_two_by_three(self):
+        self.assertEqual(IMAGE_CONFIG.image_size, "2K")
         self.assertEqual(IMAGE_CONFIG.aspect_ratio, "2:3")
 
     def test_default_none_modalities_behavior_is_unchanged(self):

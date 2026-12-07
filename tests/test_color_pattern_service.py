@@ -50,24 +50,37 @@ class ServiceTest(unittest.TestCase):
         Image.new("RGB", (4, 4)).save(self.guide)
 
     def _run(self):
-        client = RecordingClient([
+        """(모델, 세션) 목록과 반환 경로를 돌려준다."""
+        sessions = []
+        responses = iter([
             engine.StepResponse(text=VALID_SURVEY, images=[]),
             engine.StepResponse(text="", images=[Image.new("RGB", (4, 4))]),
         ])
-        out = engine.RunOutput(self.tmp / "outputs", "run1")
-        with patch.object(service.engine, "new_session", lambda model: client):
-            path = service.run(self.shoe, self.guide, out)
-        return client, path
 
-    def test_service_opens_exactly_one_session_for_two_steps(self):
-        """두 스텝은 세션을 공유한다. 정면·뒤꿈치·위 사진이 히스토리로만
-        Step 2에 닿는 현 구조를 유지하기 위해서다."""
-        client, _ = self._run()
-        self.assertEqual(len(client.calls), 2)
+        def fake_new_session(model):
+            client = RecordingClient([next(responses)])
+            sessions.append((model, client))
+            return client
+
+        out = engine.RunOutput(self.tmp / "outputs", "run1")
+        with patch.object(service.engine, "new_session", fake_new_session):
+            path = service.run(self.shoe, self.guide, out)
+        return sessions, path
+
+    def test_each_step_runs_in_its_own_session_with_its_own_model(self):
+        """Step 1과 Step 2는 모델이 달라 세션이 둘이다. Step 2 세션에는
+        Step 1의 대화 기록이 없다."""
+        sessions, _ = self._run()
+        self.assertEqual(
+            [model for model, _ in sessions],
+            ["gemini-4-hydrogen", "gemini-nano-banana-2.1"],
+        )
+        self.assertEqual([len(c.calls) for _, c in sessions], [1, 1])
+        self.assertIsNot(sessions[0][1], sessions[1][1])
 
     def test_step_1_survey_text_reaches_step_2_verbatim(self):
-        client, _ = self._run()
-        step2_texts = [p for p in client.calls[1]["parts"] if p["kind"] == "text"]
+        sessions, _ = self._run()
+        step2_texts = [p for p in sessions[1][1].calls[0]["parts"] if p["kind"] == "text"]
         self.assertTrue(any(
             t["len"] == len(f"[Previous Step 1 Output]\n{VALID_SURVEY}")
             for t in step2_texts
@@ -80,18 +93,34 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(path.suffix, ".png")
         self.assertEqual(path.parent.name, "color_pattern")
 
-    def test_model_is_declared_by_the_service(self):
-        self.assertEqual(service.MODEL, "gemini-3.1-flash-image")
+    def test_models_are_declared_by_the_service(self):
+        self.assertEqual(service.SURVEY_MODEL, "gemini-4-hydrogen")
+        self.assertEqual(service.UNFOLD_MODEL, "gemini-nano-banana-2.1")
 
     def test_missing_generated_image_raises_instead_of_returning_a_ghost_path(self):
         """Gemini가 안전 필터 등으로 이미지 없이 응답하면, 존재하지 않는
         경로를 성공처럼 반환해선 안 된다."""
-        client = RecordingClient([
+        responses = iter([
             engine.StepResponse(text=VALID_SURVEY, images=[]),
             engine.StepResponse(text="", images=[]),
         ])
         out = engine.RunOutput(self.tmp / "outputs", "run_missing")
-        with patch.object(service.engine, "new_session", lambda model: client):
+        with patch.object(service.engine, "new_session",
+                          lambda model: RecordingClient([next(responses)])):
+            with self.assertRaises(RuntimeError):
+                service.run(self.shoe, self.guide, out)
+
+    def test_png_left_by_an_earlier_run_is_not_returned_when_this_reply_has_no_image(self):
+        """차단된 응답은 빈 이미지 목록으로 온다. 같은 레이블의 옛 PNG를 이번 결과로 돌려주면 안 된다."""
+        out = engine.RunOutput(self.tmp / "outputs", "run_stale")
+        stale = out.service_dir(service.SERVICE) / "step_2_pattern_unfold_generated_01.png"
+        Image.new("RGB", (4, 4)).save(stale)
+        responses = iter([
+            engine.StepResponse(text=VALID_SURVEY, images=[]),
+            engine.StepResponse(text="", images=[]),
+        ])
+        with patch.object(service.engine, "new_session",
+                          lambda model: RecordingClient([next(responses)])):
             with self.assertRaises(RuntimeError):
                 service.run(self.shoe, self.guide, out)
 

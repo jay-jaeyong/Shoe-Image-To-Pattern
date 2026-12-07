@@ -32,10 +32,12 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class StepResponse:
-    """단일 API 호출의 결과 (텍스트 + 생성 이미지 목록)."""
+    """단일 API 호출의 결과 (텍스트 + 생성 이미지 목록 + 토큰 사용량)."""
 
     text: str = ""
     images: list[PILImage.Image] = field(default_factory=list)
+    usage: dict = field(default_factory=dict)
+    finish_reason: str | None = None   # 생성이 멈춘 이유 (예: STOP, IMAGE_SAFETY). 모르면 None
 
     def has_image(self) -> bool:
         return len(self.images) > 0
@@ -44,8 +46,11 @@ class StepResponse:
 class Session:
     """Gemini 채팅 세션. 히스토리를 유지하며 멀티모달 입출력을 다룬다."""
 
-    def __init__(self, chat) -> None:
+    def __init__(self, chat, client=None) -> None:
         self._chat = chat
+        # genai.Client가 가비지 컬렉션되면 내부 httpx 클라이언트가 닫혀 send가
+        # 'client has been closed'로 실패한다. 세션이 사는 동안 붙잡아 둔다.
+        self._client = client
 
     @property
     def history(self) -> list:
@@ -165,8 +170,9 @@ class Session:
                 return result
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
+                # 예외 종류만 남긴다. 원문 메시지는 키나 요청 내용을 담을 수 있다.
                 logger.warning(
-                    "API 호출 실패 (시도 %d/%d): %s", attempt, MAX_RETRIES, exc
+                    "API 호출 실패 (시도 %d/%d): %s", attempt, MAX_RETRIES, type(exc).__name__
                 )
                 if attempt < MAX_RETRIES:
                     time.sleep(RETRY_DELAY)
@@ -185,7 +191,9 @@ class Session:
         text_parts: list[str] = []
         images: list[PILImage.Image] = []
 
-        for part in response.parts:
+        # 후보가 없는(차단된) 응답은 parts가 None이다. 예외가 아니라 빈 결과로 돌려줘
+        # send()의 재시도가 유료 호출을 반복하지 않게 한다.
+        for part in response.parts or []:
             # 사고(thought) 파트는 건너뜀
             if getattr(part, "thought", False):
                 continue
@@ -200,7 +208,27 @@ class Session:
         return StepResponse(
             text="\n".join(text_parts).strip(),
             images=images,
+            usage=Session._parse_usage(getattr(response, "usage_metadata", None)),
+            finish_reason=Session._finish_reason(response),
         )
+
+    @staticmethod
+    def _finish_reason(response) -> str | None:
+        candidates = getattr(response, "candidates", None) or []
+        reason = getattr(candidates[0], "finish_reason", None) if candidates else None
+        return getattr(reason, "name", None) or (str(reason) if reason is not None else None)
+
+    @staticmethod
+    def _parse_usage(meta) -> dict:
+        """usage_metadata에서 토큰 수만 뽑는다. 없으면 빈 dict."""
+        if meta is None:
+            return {}
+        return {
+            "prompt_tokens": meta.prompt_token_count,
+            "output_tokens": meta.candidates_token_count,
+            "thoughts_tokens": meta.thoughts_token_count,
+            "total_tokens": meta.total_token_count,
+        }
 
     # ──────────────────────────────────────────────────────────────────
     # Debug helpers
@@ -368,7 +396,7 @@ def new_session(model: str) -> Session:
     """새 Gemini 채팅 세션을 만든다. 모델은 서비스가 정한다."""
     client = genai.Client(api_key=get_api_key())
     chat = client.chats.create(model=model, config=CHAT_CONFIG)
-    return Session(chat)
+    return Session(chat, client)
 
 
 class RunOutput:
@@ -545,7 +573,7 @@ class RunOutput:
             f"**프롬프트:**\n\n"
             f"```\n{prompt}\n```\n\n"
             f"---\n\n"
-            f"## Gemini 응답\n\n"
+            f"## 모델 응답\n\n"
             f"### 텍스트\n\n"
             f"{response}\n"
             f"{generated_section}"
@@ -567,7 +595,7 @@ class RunOutput:
         serialized = []
         for turn in history:
             parts_data = []
-            for part in turn.parts:
+            for part in getattr(turn, "parts", None) or []:   # 실제 히스토리에는 parts가 None인 턴이 있다
                 if getattr(part, "text", None):
                     parts_data.append({"type": "text", "content": part.text})
                 elif getattr(part, "inline_data", None):
@@ -577,7 +605,7 @@ class RunOutput:
                     })
                 else:
                     parts_data.append({"type": "unknown", "content": str(part)})
-            serialized.append({"role": turn.role, "parts": parts_data})
+            serialized.append({"role": getattr(turn, "role", None), "parts": parts_data})
         return serialized
 
     @staticmethod
